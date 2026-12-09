@@ -1,0 +1,5 @@
+<h2>字段显示顺序 <span class="tip" id="tipFields"></span></h2>
+<p class="desc">选择设备型号后拖动属性字段，靠上的字段在卡片收起状态优先可见。同一型号的设备共享一套顺序。</p>
+<select id="modelSelect" onchange="renderModelFields()"></select>
+<div id="fieldList" class="drag-list"></div>
+<div class="actions"><button class="primary" onclick="saveFields()">保存设置</button></div>

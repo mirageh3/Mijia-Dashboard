@@ -48,10 +48,10 @@ STATIC_DIR.mkdir(exist_ok=True)
 app = FastAPI(title="米家设备状态看板")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _api = mijiaAPI(auth_data_path=str(DATA_DIR))
 _login = {"status": "idle", "qr": None, "message": ""}
-_cache = {"devices": [], "updated_at": None, "error": None}
+_cache = {"devices": [], "updated_at": None, "error": None, "refreshing": False}
 
 BATCH_SIZE = 20
 REFRESH_SECONDS = 15
@@ -200,24 +200,42 @@ def _read_devices(api) -> list:
     return result
 
 
-def _refresh(force: bool = False) -> dict:
-    now = time.time()
-    if not force and _cache["devices"] and _cache["updated_at"]:
-        if now - _cache["updated_at"] < REFRESH_SECONDS:
-            return _snapshot()
-    if not _logged_in():
-        _cache["error"] = "未登录"
-        return _snapshot()
+def _do_refresh():
+    """真正读取全部设备状态（较慢）；防重入，避免并发刷新"""
+    with _lock:
+        if _cache.get("refreshing"):
+            return
+        _cache["refreshing"] = True
+        _cache["error"] = None
     try:
         devices = _read_devices(_api)
-        _cache.update(devices=devices, updated_at=now, error=None)
-        if not devices:
-            print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
+        with _lock:
+            _cache.update(devices=devices, updated_at=time.time(), refreshing=False)
+            if not devices:
+                print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
     except Exception as exc:
-        _cache["error"] = f"{type(exc).__name__}: {exc}"
+        with _lock:
+            _cache["error"] = f"{type(exc).__name__}: {exc}"
+            _cache["refreshing"] = False
         print(f"[看板] 读取设备失败: {type(exc).__name__}: {exc}", flush=True)
         import traceback
         traceback.print_exc()
+
+
+def _refresh(force: bool = False) -> dict:
+    """有缓存时一律返回缓存并后台刷新，保证页面始终有卡片；仅首次无缓存才同步等待"""
+    now = time.time()
+    fresh = _cache["devices"] and _cache["updated_at"] and (now - _cache["updated_at"] < REFRESH_SECONDS)
+    if fresh and not force:
+        return _snapshot()
+    if not _logged_in():
+        _cache["error"] = "未登录"
+        return _snapshot()
+    if _cache["devices"]:
+        if not _cache.get("refreshing"):
+            threading.Thread(target=_do_refresh, daemon=True).start()
+        return _snapshot()
+    _do_refresh()
     return _snapshot()
 
 
@@ -228,6 +246,7 @@ def _snapshot() -> dict:
         "updated_at": datetime.fromtimestamp(_cache["updated_at"]).strftime("%H:%M:%S")
         if _cache["updated_at"] else None,
         "error": _cache["error"],
+        "refreshing": bool(_cache.get("refreshing")),
         "refresh_seconds": REFRESH_SECONDS,
     }
 
@@ -265,10 +284,31 @@ def index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/settings")
+@app.get("/settings/{section}")
+def settings_page(section: str = "index"):
+    """独立设置页；section 由前端根据 URL 加载对应子页面片段"""
+    return FileResponse(STATIC_DIR / "settings.html")
+
+
 @app.get("/api/status")
 def api_status(force: bool = False):
     with _lock:
         return _refresh(force)
+
+
+@app.get("/api/devices")
+def api_devices():
+    """轻量设备列表：只读缓存，不逐台读属性；缓存为空时才同步加载一次"""
+    with _lock:
+        if not _cache.get("devices") and _logged_in():
+            _do_refresh()
+        return {
+            "logged_in": _logged_in(),
+            "devices": _cache.get("devices") or [],
+            "updated_at": datetime.fromtimestamp(_cache["updated_at"]).strftime("%H:%M:%S")
+            if _cache["updated_at"] else None,
+        }
 
 
 @app.get("/api/config")
@@ -366,7 +406,7 @@ def api_logout():
             auth_file.unlink()
         _api = _new_api()
         _login = {"status": "idle", "qr": None, "message": ""}
-        _cache = {"devices": [], "updated_at": None, "error": None}
+        _cache = {"devices": [], "updated_at": None, "error": None, "refreshing": False}
     return {"status": "ok"}
 
 

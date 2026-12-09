@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>显示设置 - 米家设备状态看板</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #fff; --ink: #1f2937; --muted: #6b7280;
+    --line: #e5e7eb; --brand: #ff6900;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .layout { display: flex; min-height: 100vh; }
+  .side { width: 220px; flex-shrink: 0; background: #fff; border-right: 1px solid var(--line); padding: 22px 14px; }
+  .side h2 { font-size: 17px; margin: 0 0 4px; }
+  .side h2 span { color: var(--brand); }
+  .side .sub { font-size: 11px; color: var(--muted); margin-bottom: 20px; }
+  .nav a { display: block; padding: 10px 12px; margin-bottom: 4px; border-radius: 8px; font-size: 13px;
+    color: var(--ink); text-decoration: none; }
+  .nav a:hover { background: var(--bg); color: var(--brand); }
+  .nav a.active { background: #fff7ed; color: var(--brand); font-weight: 700; }
+  .nav a.back { margin-top: 18px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 16px; color: var(--muted); }
+  .main { flex: 1; padding: 30px 36px; max-width: 900px; }
+  .main h2 { font-size: 20px; margin: 0 0 8px; }
+  .desc { font-size: 13px; color: var(--muted); line-height: 1.7; margin: 0 0 20px; }
+  .actions { display: flex; gap: 8px; margin: 14px 0; }
+  button, select { cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--ink);
+    padding: 7px 13px; border-radius: 8px; font-size: 13px; }
+  button:hover { border-color: var(--brand); color: var(--brand); }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+  button.primary:hover { opacity: .88; color: #fff; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 14px; }
+  .panel-title { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+  .chk-row { display: flex; align-items: center; gap: 9px; padding: 7px 4px; cursor: pointer;
+    border-radius: 6px; font-size: 13px; }
+  .chk-row:hover { background: var(--bg); }
+  .chk-row input { accent-color: var(--brand); width: 15px; height: 15px; cursor: pointer; }
+  .chk-row em { margin-left: auto; font-size: 11px; color: #9ca3af; font-style: normal; }
+  .room-title { font-size: 11px; color: #9ca3af; padding: 5px 0 2px 6px; }
+  .size-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }
+  .size-row:last-child { border-bottom: none; }
+  .size-row select { font-size: 12px; padding: 4px 8px; }
+  .drag-list { border: 1px dashed var(--line); border-radius: 8px; padding: 8px; min-height: 46px; background: #fff; }
+  .drag-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 5px;
+    background: var(--bg); border-radius: 6px; cursor: grab; font-size: 13px; border: 1px solid transparent; }
+  .drag-item:last-child { margin-bottom: 0; }
+  .drag-item:hover { border-color: var(--brand); }
+  .drag-item .grip { color: #9ca3af; }
+  .drag-item em { margin-left: auto; font-size: 11px; color: #9ca3af; font-style: normal; }
+  #modelSelect { width: 100%; font-size: 13px; padding: 8px; margin-bottom: 10px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .cards a { display: block; background: #fff; border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px; text-decoration: none; color: var(--ink); font-size: 14px; font-weight: 600; }
+  .cards a:hover { border-color: var(--brand); color: var(--brand); }
+  .cards a small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 6px; line-height: 1.5; }
+  .tip { font-size: 12px; color: var(--brand); margin-left: 10px; opacity: 0; }
+  .tip.show { opacity: 1; }
+  @media (max-width: 700px) { .side { width: 100%; } .layout { flex-direction: column; } .main { padding: 20px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <h2><span>米家</span>设置</h2>
+    <div class="sub">状态看板 · 显示偏好</div>
+    <nav class="nav">
+      <a href="/settings" data-section="index">设置概览</a>
+      <a href="/settings/devices" data-section="devices">① 显示设备</a>
+      <a href="/settings/pinned" data-section="pinned">② 置顶设备</a>
+      <a href="/settings/size" data-section="size">③ 卡片大小</a>
+      <a href="/settings/order" data-section="order">④ 设备排序</a>
+      <a href="/settings/fields" data-section="fields">⑤ 字段顺序</a>
+      <a class="back" href="/">← 返回看板</a>
+    </nav>
+  </aside>
+  <main class="main">
+    <div id="content"><p class="desc">正在加载…</p></div>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SECTIONS = ['index', 'devices', 'pinned', 'size', 'order', 'fields'];
+let config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {} };
+let devices = [];
+let dragSrc = null;
+let draftPropOrder = {};
+let currentModel = '';
+
+function sectionName() {
+  const parts = location.pathname.split('/').filter(Boolean);
+  const s = parts[1] || 'index';
+  return SECTIONS.includes(s) ? s : 'index';
+}
+
+function groupDevices(list) {
+  const groups = {};
+  list.forEach(d => {
+    const home = d.home_name || '未分组';
+    const room = d.room_name || '未分配房间';
+    const hg = groups[home] = groups[home] || {};
+    (hg[room] = hg[room] || []).push(d);
+  });
+  return groups;
+}
+
+async function api(path, options) {
+  const r = await fetch(path, options);
+  return r.json();
+}
+
+async function saveConfig(tipEl) {
+  await api('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config)
+  });
+  if (tipEl) {
+    tipEl.textContent = '已保存'; tipEl.classList.add('show');
+    setTimeout(() => { tipEl.classList.remove('show'); }, 1800);
+  }
+}
+
+function checkboxHtml(containerId, checkedDids) {
+  const groups = groupDevices(devices);
+  $(containerId).innerHTML = Object.entries(groups).map(([home, rooms]) => `
+    <div class="panel">
+      <div class="panel-title">${home}</div>
+      ${Object.entries(rooms).map(([room, list]) => `
+        <div class="room-title">└ ${room}</div>
+        ${list.map(d => `<label class="chk-row">
+          <input type="checkbox" value="${d.did}" ${checkedDids.includes(d.did) ? 'checked' : ''}>
+          <span>${d.name}</span><em>${d.model}</em>
+        </label>`).join('')}
+      `).join('')}
+    </div>`).join('') || '<p class="desc">暂无设备</p>';
+}
+
+function enableDrag(container) {
+  container.querySelectorAll('.drag-item').forEach(el => {
+    el.draggable = true;
+    el.ondragstart = e => { dragSrc = el; e.dataTransfer.effectAllowed = 'move'; };
+    el.ondragover = e => e.preventDefault();
+    el.ondrop = e => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== el) {
+        const rect = el.getBoundingClientRect();
+        container.insertBefore(dragSrc, e.clientY > rect.top + rect.height / 2 ? el.nextSibling : el);
+      }
+    };
+    el.ondragend = () => { dragSrc = null; };
+  });
+}
+
+function renderModelFields() {
+  const model = $('modelSelect').value;
+  currentModel = model;
+  const dev = devices.find(d => d.model === model);
+  if (!dev) { $('fieldList').innerHTML = '<p class="desc">暂无字段</p>'; return; }
+  const keys = [...new Set(dev.props.map(p => p.key))];
+  const order = draftPropOrder[model] || [];
+  const sorted = keys.slice().sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+  });
+  $('fieldList').innerHTML = sorted.map(k => {
+    const p = dev.props.find(x => x.key === k) || { name: k };
+    return `<div class="drag-item" data-key="${k}"><span class="grip">☰</span>${p.name}<em>${k}</em></div>`;
+  }).join('');
+  enableDrag($('fieldList'));
+}
+
+function initSection(section) {
+  if (section === 'devices') {
+    const visible = config.visible_dids || devices.map(d => d.did);
+    checkboxHtml('deviceList', visible);
+  } else if (section === 'pinned') {
+    checkboxHtml('pinList', config.pinned_dids || []);
+  } else if (section === 'size') {
+    $('sizeList').innerHTML = devices.map(d => {
+      const size = (config.card_sizes || {})[d.did] || 'medium';
+      return `<div class="size-row"><span>${d.name}<br><small style="color:#9ca3af">${d.model}</small></span>
+        <select data-did="${d.did}">
+          <option value="small" ${size === 'small' ? 'selected' : ''}>小（3 项）</option>
+          <option value="medium" ${size === 'medium' ? 'selected' : ''}>中（5 项）</option>
+          <option value="large" ${size === 'large' ? 'selected' : ''}>大（12 项 + 加宽）</option>
+        </select></div>`;
+    }).join('') || '<p class="desc">暂无设备</p>';
+  } else if (section === 'order') {
+    const order = config.device_order || [];
+    const sorted = devices.slice().sort((a, b) => {
+      const ia = order.indexOf(a.did), ib = order.indexOf(b.did);
+      return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+    });
+    $('orderList').innerHTML = sorted.map(d =>
+      `<div class="drag-item" data-did="${d.did}"><span class="grip">☰</span>${d.name}<em>${d.home_name} / ${d.room_name}</em></div>`
+    ).join('');
+    enableDrag($('orderList'));
+  } else if (section === 'fields') {
+    draftPropOrder = JSON.parse(JSON.stringify(config.prop_order || {}));
+    const models = [...new Set(devices.map(d => d.model).filter(Boolean))];
+    $('modelSelect').innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
+    renderModelFields();
+  }
+}
+
+function selectAll(on) {
+  document.querySelectorAll('#deviceList input[type=checkbox]').forEach(i => { i.checked = on; });
+}
+
+async function saveDevices() {
+  config.visible_dids = Array.from(document.querySelectorAll('#deviceList input:checked')).map(i => i.value);
+  await saveConfig($('tipDevices'));
+}
+async function savePinned() {
+  config.pinned_dids = Array.from(document.querySelectorAll('#pinList input:checked')).map(i => i.value);
+  await saveConfig($('tipPinned'));
+}
+async function saveSizes() {
+  config.card_sizes = {};
+  document.querySelectorAll('#sizeList select').forEach(s => { config.card_sizes[s.dataset.did] = s.value; });
+  await saveConfig($('tipSize'));
+}
+async function saveOrder() {
+  config.device_order = Array.from($('orderList').querySelectorAll('.drag-item')).map(e => e.dataset.did);
+  await saveConfig($('tipOrder'));
+}
+async function saveFields() {
+  if (currentModel) {
+    draftPropOrder[currentModel] = Array.from($('fieldList').querySelectorAll('.drag-item')).map(e => e.dataset.key);
+  }
+  config.prop_order = draftPropOrder;
+  await saveConfig($('tipFields'));
+}
+
+(async function init() {
+  const section = sectionName();
+  document.querySelectorAll('.nav a[data-section]').forEach(a => {
+    if (a.dataset.section === section) a.classList.add('active');
+  });
+  try { config = await api('/api/config'); } catch (e) { /* 默认配置 */ }
+  try {
+    const s = await api('/api/devices');
+    devices = s.devices || [];
+  } catch (e) { devices = []; }
+  try {
+    const html = await fetch('/static/settings/' + section + '.html').then(r => r.text());
+    $('content').innerHTML = html;
+    initSection(section);
+  } catch (e) {
+    $('content').innerHTML = '<p class="desc">页面加载失败：' + e.message + '</p>';
+  }
+})();
+</script>
+</body>
+</html>
