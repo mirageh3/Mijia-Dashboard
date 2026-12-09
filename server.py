@@ -63,6 +63,7 @@ DEFAULT_CONFIG = {
     "card_sizes": {},
     "prop_order": {},
     "pinned_columns": 0,
+    "room_columns": {},
 }
 
 

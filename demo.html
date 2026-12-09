@@ -56,8 +56,8 @@
   .room-count { font-size: 11px; font-weight: 400; color: #9ca3af; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
-  .grid.pinned-grid { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
-  .grid.pinned-grid .dev.size-large { grid-column: span 1; border-left: none; }
+  .grid.fixed-grid { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+  .grid.fixed-grid .dev.size-large { grid-column: span 1; border-left: none; }
   .pin-settings { display: flex; align-items: center; gap: 8px; font-size: 12px;
     color: var(--muted); margin: 0 0 12px; }
   .pin-settings select { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line);
@@ -142,7 +142,7 @@
     var p = String(path).split('?')[0];
     var data;
     if (p === '/api/status') data = isLogin ? NOT_LOGIN : DASH;
-    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0};
+    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}};
     else if (p === '/api/login/status') data = isLogin
       ? {status: 'waiting', qr: QR, message: '请用米家 APP 扫码并在手机上确认'}
       : {status: 'idle', qr: null, message: ''};
@@ -163,7 +163,8 @@ let editMode = false;
 let fieldEditing = null;
 let dragSrc = null;
 let config = {
-  visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0
+  visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
+  pinned_columns: 0, room_columns: {}
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 
@@ -292,7 +293,7 @@ function renderAll() {
     html += `<details class="group pinned" data-key="__pinned" ${openAttr('__pinned')}>
       <summary class="group-title">📌 置顶设备<span class="group-count">${pinned.length} 台</span></summary>
       ${pinTool}
-      <div class="grid ${cols > 0 ? 'pinned-grid' : ''}" ${cols > 0 ? `style="--cols:${cols}"` : ''}>${pinned.map(devCard).join('')}</div>
+      <div class="grid ${cols > 0 ? 'fixed-grid' : ''}" ${cols > 0 ? `style="--cols:${cols}"` : ''}>${pinned.map(devCard).join('')}</div>
     </details>`;
   }
   const groups = groupDevices(rest);
@@ -301,9 +302,17 @@ function renderAll() {
     const homeKey = 'home:' + homeName;
     const roomHtml = Object.entries(rooms).sort((a, b) => a[0].localeCompare(b[0], 'zh-CN')).map(([roomName, list]) => {
       const roomKey = 'room:' + homeName + '|' + roomName;
+      const colKey = homeName + '|' + roomName;
+      const rc = parseInt((config.room_columns || {})[colKey] || 0, 10) || 0;
+      const roomTool = editMode ? `<div class="pin-settings">本房间每排显示
+          <select onchange="setRoomCols('${colKey}',this.value)">
+            <option value="0" ${rc === 0 ? 'selected' : ''}>自动</option>
+            ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${rc === n ? 'selected' : ''}>${n} 个</option>`).join('')}
+          </select> 张卡片</div>` : '';
       return `<details class="room-block" data-key="${roomKey}" ${openAttr(roomKey)}>
         <summary class="room-title">${roomName}<span class="room-count">${list.length} 台</span></summary>
-        <div class="grid">${sortByOrder(list).map(devCard).join('')}</div>
+        ${roomTool}
+        <div class="grid ${rc > 0 ? 'fixed-grid' : ''}" ${rc > 0 ? `style="--cols:${rc}"` : ''}>${sortByOrder(list).map(devCard).join('')}</div>
       </details>`;
     }).join('');
     return `<details class="group" data-key="${homeKey}" ${openAttr(homeKey)}>
@@ -369,6 +378,13 @@ async function setCardSize(did, size) {
 
 async function setPinnedCols(n) {
   config.pinned_columns = parseInt(n, 10) || 0;
+  await saveConfig();
+  renderAll();
+}
+
+async function setRoomCols(key, n) {
+  config.room_columns = config.room_columns || {};
+  config.room_columns[key] = parseInt(n, 10) || 0;
   await saveConfig();
   renderAll();
 }
@@ -505,7 +521,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0 };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {} };
   showLogin();
 }
 
