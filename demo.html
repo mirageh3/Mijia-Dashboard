@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>米家设备状态看板</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #fff; --ink: #1f2937; --muted: #6b7280;
+    --line: #e5e7eb; --brand: #ff6900; --on: #e8f7ee; --on-ink: #16803c;
+    --off: #f3f4f6; --off-ink: #6b7280; --err: #fef2f2; --err-ink: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -.3px; }
+  h1 span { color: var(--brand); }
+  .bar { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; margin-right: 4px; }
+  button { cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--ink);
+    padding: 7px 13px; border-radius: 8px; font-size: 13px; transition: .15s; }
+  button:hover { border-color: var(--brand); color: var(--brand); }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+  button.primary:hover { opacity: .88; color: #fff; }
+  button.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .notice { background: var(--err); color: var(--err-ink); padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 16px; }
+
+  .login-box { max-width: 420px; margin: 70px auto; background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 32px; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,.04); }
+  .login-box h2 { margin: 0 0 8px; font-size: 19px; }
+  .login-box p { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 6px 0 20px; }
+  .qr-wrap { width: 220px; height: 220px; margin: 0 auto 18px; display: flex; align-items: center; justify-content: center;
+    border: 1px dashed var(--line); border-radius: 12px; background: #fafafa; }
+  .qr-wrap img { width: 100%; height: 100%; object-fit: contain; }
+  .spinner { width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--brand);
+    border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .group { margin-bottom: 28px; }
+  details > summary { list-style: none; cursor: pointer; user-select: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  .group-title { font-size: 15px; margin: 0 0 12px; font-weight: 700; display: flex; align-items: center; gap: 9px; }
+  .group-title::before { content: '▾'; color: var(--brand); font-size: 13px; }
+  .group:not([open]) > .group-title::before { content: '▸'; }
+  .group-title:hover { color: var(--brand); }
+  .group.pinned .group-title { color: var(--brand); }
+  .group-count { font-size: 11px; font-weight: 400; color: var(--muted); background: var(--off); padding: 2px 9px; border-radius: 20px; }
+  .room-block { margin: 14px 0 20px 14px; }
+  .room-title { font-size: 13px; margin: 0 0 10px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+  .room-title::before { content: '▾'; color: #94a3b8; font-size: 11px; }
+  .room-block:not([open]) > .room-title::before { content: '▸'; }
+  .room-title:hover { color: var(--brand); }
+  .room-count { font-size: 11px; font-weight: 400; color: #9ca3af; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+  .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.03); }
+  .dev.size-large { grid-column: span 2; border-left: 3px solid var(--brand); }
+  .dev.size-small { padding: 12px 14px; }
+  @media (max-width: 720px) { .dev.size-large { grid-column: span 1; border-left: none; } }
+  .dev-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+  .dev-name { font-size: 15px; font-weight: 700; line-height: 1.35; }
+  .dev-model { font-size: 11px; color: var(--muted); margin-top: 3px; word-break: break-all; }
+  .badge { font-size: 11px; padding: 3px 8px; border-radius: 20px; white-space: nowrap; }
+  .badge.on { background: var(--on); color: var(--on-ink); }
+  .badge.off { background: var(--off); color: var(--off-ink); }
+  .props { display: grid; grid-template-columns: 1fr auto; gap: 7px 10px; font-size: 13px; align-items: baseline; }
+  .props .k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .props .v { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .props .v.switch.on { color: var(--on-ink); }
+  .props .v.switch.off { color: var(--off-ink); }
+  .props .v.bad { color: var(--err-ink); font-weight: 400; }
+  .more { margin-top: 10px; font-size: 12px; color: var(--brand); background: none; border: none; padding: 0; }
+  .more:hover { color: var(--brand); text-decoration: underline; }
+  .card-tools { display: flex; align-items: center; gap: 6px; margin-top: 11px; padding-top: 9px;
+    border-top: 1px dashed var(--line); flex-wrap: wrap; }
+  .card-tools button { font-size: 11px; padding: 4px 8px; }
+  .card-tools button.pinned { background: #fff7ed; border-color: var(--brand); color: var(--brand); font-weight: 600; }
+  .card-tools select { font-size: 11px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+  .card-tools .handle { cursor: grab; color: #9ca3af; margin-left: auto; font-size: 13px; }
+  .dev[draggable="true"] { cursor: grab; }
+  .dev.dragging-card { opacity: .4; }
+  .props.field-edit { display: block; }
+  .props.field-edit .drag-item { margin-bottom: 4px; }
+  .done-btn { margin-top: 8px; font-size: 11px; color: var(--brand); }
+  .dev-error { color: var(--err-ink); font-size: 12px; margin-top: 8px; }
+  .empty { text-align: center; color: var(--muted); padding: 80px 0; font-size: 14px; line-height: 1.9; }
+  .foot { margin-top: 24px; font-size: 11px; color: #9ca3af; text-align: center; line-height: 1.8; }
+
+  /* 设置弹窗 */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.42); display: flex; align-items: center;
+    justify-content: center; z-index: 50; padding: 20px; }
+  .modal-box { background: #fff; border-radius: 14px; width: min(600px, 100%); max-height: 86vh;
+    display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.22); }
+  .modal-head { padding: 18px 22px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .modal-head h2 { margin: 0; font-size: 17px; }
+  .modal-close { border: none; background: none; font-size: 22px; line-height: 1; color: var(--muted); padding: 0 4px; }
+  .modal-body { padding: 16px 22px; overflow-y: auto; }
+  .set-item { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+  .set-item > summary { font-size: 14px; font-weight: 700; padding: 12px 0; }
+  .set-item > summary::before { content: '▾'; color: var(--brand); font-size: 11px; margin-right: 7px; }
+  .set-item:not([open]) > summary::before { content: '▸'; }
+  .set-desc { font-size: 12px; color: var(--muted); margin: 0 0 12px; line-height: 1.6; }
+  .chk-group { margin-bottom: 12px; }
+  .chk-group-title { font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 0;
+    border-bottom: 1px dashed var(--line); margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+  .chk-group-title::before { content: '▾'; font-size: 10px; color: var(--brand); }
+  .chk-group:not([open]) > .chk-group-title::before { content: '▸'; }
+  .chk-room { margin-left: 10px; }
+  .chk-room-title { font-size: 11px; color: #9ca3af; padding: 4px 0; display: flex; align-items: center; gap: 5px; }
+  .chk-room-title::before { content: '▾'; font-size: 10px; }
+  .chk-room:not([open]) > .chk-room-title::before { content: '▸'; }
+  .chk-row { display: flex; align-items: center; gap: 9px; padding: 6px 4px; cursor: pointer; border-radius: 6px; font-size: 13px; }
+  .chk-row:hover { background: var(--bg); }
+  .chk-row input { accent-color: var(--brand); width: 15px; height: 15px; cursor: pointer; }
+  .chk-row em { margin-left: auto; font-size: 11px; color: #9ca3af; font-style: normal; }
+  .size-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 13px; }
+  .size-row select { font-size: 12px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .drag-list { border: 1px dashed var(--line); border-radius: 8px; padding: 6px; min-height: 40px; }
+  .drag-item { display: flex; align-items: center; gap: 8px; padding: 7px 9px; margin-bottom: 4px; background: var(--bg);
+    border-radius: 6px; cursor: grab; font-size: 12px; border: 1px solid transparent; }
+  .drag-item:last-child { margin-bottom: 0; }
+  .drag-item:hover { border-color: var(--brand); }
+  .drag-item.dragging { opacity: .4; }
+  .drag-item .grip { color: #9ca3af; }
+  .drag-item em { margin-left: auto; font-size: 11px; color: #9ca3af; font-style: normal; }
+  .model-select { width: 100%; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+  .modal-foot { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span>米家</span>设备状态看板</h1>
+    <div class="bar" id="bar" style="display:none">
+      <span><i class="dot"></i><span id="updated">—</span> 更新</span>
+      <span>· 每 <span id="interval">15</span> 秒自动刷新</span>
+      <button onclick="refresh(true)">立即刷新</button>
+      <button id="editBtn" onclick="toggleEditMode()">✎ 编辑布局</button>
+      <button onclick="openSettings()">⚙ 设置</button>
+      <button onclick="logout()">退出登录</button>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" style="display:none"></div>
+
+  <div id="loginView" class="login-box" style="display:none">
+    <h2>扫码授权</h2>
+    <p>请使用<b>米家 APP</b> 扫描下方二维码，并在手机上确认授权。<br>本看板仅读取设备状态，不会发送任何控制指令。</p>
+    <div class="qr-wrap" id="qrWrap"><div class="spinner"></div></div>
+    <div id="loginMsg" style="font-size:13px;color:var(--muted)">正在准备二维码…</div>
+  </div>
+
+  <div id="dashView" style="display:none">
+    <div id="groups"></div>
+    <div id="empty" class="empty" style="display:none">暂无设备，请确认米家 APP 中已添加设备</div>
+  </div>
+
+  <div class="foot">认证数据仅保存在本机 data/auth.json · 刷新仅读取云端缓存状态，非设备实时上报</div>
+</div>
+
+<div id="settings" class="modal" style="display:none">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h2>显示设置</h2>
+      <button class="modal-close" onclick="closeSettings()" title="关闭">×</button>
+    </div>
+    <div class="modal-body">
+
+      <details class="set-item" open>
+        <summary>① 选择首页显示的设备</summary>
+        <p class="set-desc">按家庭 / 房间列出全部设备，勾选要展示的设备。</p>
+        <div id="deviceChecks"></div>
+        <div style="margin:8px 0 12px"><button onclick="selectAll(true)">全选</button> <button onclick="selectAll(false)">全不选</button></div>
+      </details>
+
+      <details class="set-item">
+        <summary>② 置顶设备（单独置顶显示）</summary>
+        <p class="set-desc">勾选的设备会在首页最上方"置顶设备"区单独显示，不受房间分组限制。</p>
+        <div id="pinChecks"></div>
+      </details>
+
+      <details class="set-item">
+        <summary>③ 卡片大小（收起时显示字段数）</summary>
+        <p class="set-desc">小=3 项，中=5 项，大=12 项且卡片加宽。展开后均显示全部字段。</p>
+        <div id="sizeChecks"></div>
+      </details>
+
+      <details class="set-item">
+        <summary>④ 设备卡片排序</summary>
+        <p class="set-desc">拖动调整设备顺序，首页各组内按此顺序排列。</p>
+        <div id="deviceOrder" class="drag-list"></div>
+      </details>
+
+      <details class="set-item">
+        <summary>⑤ 字段显示顺序</summary>
+        <p class="set-desc">选择设备型号后拖动字段，调整该型号卡片内属性的显示顺序（靠上的字段在收起时优先可见）。</p>
+        <select id="modelSelect" class="model-select" onchange="onModelChange()"></select>
+        <div id="propOrder" class="drag-list"></div>
+      </details>
+
+    </div>
+    <div class="modal-foot">
+      <button class="primary" onclick="saveSettings()">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var isLogin = location.hash.indexOf('login') >= 0;
+  var DASH = {"logged_in": true, "updated_at": "18:32:05", "refresh_seconds": 15, "error": null, "devices": [{"did": "100001", "name": "客厅主灯", "model": "yeelink.light.lamp4", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "亮度", "key": "亮度", "value": "72", "raw": 72, "kind": "number", "code": 0}, {"name": "色温", "key": "色温", "value": "4000", "raw": 4000, "kind": "number", "code": 0}, {"name": "当前功率", "key": "当前功率", "value": "8.4", "raw": 8.4, "kind": "number", "code": 0}]}, {"did": "100002", "name": "温湿度计", "model": "lumi.sensor.ht", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "props": [{"name": "温度", "key": "温度", "value": "26.4", "raw": 26.4, "kind": "number", "code": 0}, {"name": "相对湿度", "key": "相对湿度", "value": "58", "raw": 58, "kind": "number", "code": 0}, {"name": "大气压", "key": "大气压", "value": "100.9", "raw": 100.9, "kind": "number", "code": 0}, {"name": "工作模式", "key": "工作模式", "value": "自动", "raw": 0, "kind": "enum", "code": 0}]}, {"did": "100003", "name": "客厅空调", "model": "xiaomi.aircondition.mc1", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "设定温度", "key": "设定温度", "value": "26", "raw": 26, "kind": "number", "code": 0}, {"name": "工作模式", "key": "工作模式", "value": "制冷", "raw": 2, "kind": "enum", "code": 0}, {"name": "风速", "key": "风速", "value": "自动", "raw": 0, "kind": "enum", "code": 0}, {"name": "当前温度", "key": "当前温度", "value": "27.1", "raw": 27.1, "kind": "number", "code": 0}, {"name": "电辅热", "key": "电辅热", "value": "关", "raw": false, "kind": "switch", "code": 0}]}, {"did": "100004", "name": "床头灯", "model": "yeelink.light.lamp3", "home_id": "2", "home_name": "卧室", "room_id": "201", "room_name": "主卧", "online": true, "error": null, "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "亮度", "key": "亮度", "value": "35", "raw": 35, "kind": "number", "code": 0}, {"name": "色温", "key": "色温", "value": "3000", "raw": 3000, "kind": "number", "code": 0}]}, {"did": "100005", "name": "智能插座", "model": "lumi.plug.mmeu01", "home_id": "2", "home_name": "卧室", "room_id": "201", "room_name": "主卧", "online": true, "error": null, "props": [{"name": "开关状态", "key": "开关状态", "value": "关", "raw": false, "kind": "switch", "code": 0}, {"name": "实时功率", "key": "实时功率", "value": "0.0", "raw": 0.0, "kind": "number", "code": 0}, {"name": "累计用电", "key": "累计用电", "value": "12.6", "raw": 12.6, "kind": "number", "code": 0}]}, {"did": "100006", "name": "窗帘电机", "model": "lumi.curtain.hagl08", "home_id": "3", "home_name": "阳台", "room_id": "301", "room_name": "阳台", "online": false, "error": "DeviceGetError: 设备无响应 (-4001)", "props": [{"name": "开关状态", "key": "开关状态", "value": "读取失败", "raw": null, "kind": "none", "code": -4001}, {"name": "当前位置", "key": "当前位置", "value": "读取失败", "raw": null, "kind": "none", "code": -4001}]}]};
+  var NOT_LOGIN = {"logged_in": false, "devices": [], "updated_at": null, "error": null, "refresh_seconds": 15};
+  var QR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQAAAACFI5MzAAABFUlEQVR4nNWYO5bDMAwDB3m+/5VnC1JOmi2iFBZV+CM0wCNBwYb3EhT77cV/62QkxT8Se6N3nue2g1xLQT42Ax7A7SdEAkmc3W8LCRrqchq3b5Cr7VL+MaXqDG47yFoCogyfbxe8JRAg1rB7ntuWHiEEMBgpUU6d1wvR1ClUwzsncfsKCRGpQZ3Veh7BbQuJ1WBAFSZC4gncvkeWY+5bykRz/ROw806ZiMBc/yAh5g5w4mD/BFPZDbrrOiE8z21PDz3X4n304NjztLinZZzF7af8VlrqExWP4LZZn/u2Oq6iz/Pc9urTyboelfqJ4NDz9I1oFaZn3tD6XOvB+lbowDB2Xr9AW0LZJwTH5re1LPe4rMRQPX87HYBmbjYIKgAAAABJRU5ErkJggg==';
+  window.fetch = function (path, options) {
+    var p = String(path).split('?')[0];
+    var data;
+    if (p === '/api/status') data = isLogin ? NOT_LOGIN : DASH;
+    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}};
+    else if (p === '/api/login/status') data = isLogin
+      ? {status: 'waiting', qr: QR, message: '请用米家 APP 扫码并在手机上确认'}
+      : {status: 'idle', qr: null, message: ''};
+    else if (p === '/api/login/start') data = {status: 'starting'};
+    else if (p === '/api/logout') data = {status: 'ok'};
+    else data = {};
+    return Promise.resolve({json: function () { return Promise.resolve(data); }});
+  };
+})();
+</script>
+<script>
+const $ = id => document.getElementById(id);
+let expanded = new Set();
+let pollTimer = null;
+let refreshTimer = null;
+let config = {
+  visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}
+};
+let draftPropOrder = {};
+let currentModel = '';
+let editMode = false;
+let fieldEditing = null;
+const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
+
+function startAutoRefresh(seconds) {
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = setInterval(() => refresh(false), (seconds || 15) * 1000);
+}
+
+async function api(path, options) {
+  const r = await fetch(path, options);
+  return r.json();
+}
+
+function showNotice(msg) {
+  $('notice').textContent = msg || '';
+  $('notice').style.display = msg ? 'block' : 'none';
+}
+
+function groupDevices(devices) {
+  const groups = {};
+  devices.forEach(d => {
+    const home = d.home_name || '未分组';
+    const room = d.room_name || '未分配房间';
+    const hg = groups[home] = groups[home] || {};
+    (hg[room] = hg[room] || []).push(d);
+  });
+  return groups;
+}
+
+function visibleDevices() {
+  const all = window._devices || [];
+  if (!config.visible_dids) return all;
+  return all.filter(d => config.visible_dids.includes(d.did));
+}
+
+function sortByOrder(list) {
+  const order = config.device_order || [];
+  return list.slice().sort((a, b) => {
+    const ia = order.indexOf(a.did), ib = order.indexOf(b.did);
+    return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+  });
+}
+
+function sortedProps(d) {
+  const props = (d.props || []).slice();
+  const order = (config.prop_order || {})[d.model] || [];
+  if (!order.length) return props;
+  return props.sort((a, b) => {
+    const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+    return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+  });
+}
+
+function propRows(props, full, did, limit) {
+  const list = full ? props : props.slice(0, limit);
+  return list.map(p => {
+    let cls = p.kind === 'switch' ? (p.raw === true ? 'switch on' : 'switch off') : '';
+    if (p.code !== 0) cls = 'bad';
+    return `<div class="k" title="${p.name}">${p.name}</div><div class="v ${cls}">${p.value}</div>`;
+  }).join('') + (props.length > limit
+    ? `<button class="more" style="grid-column:1/-1" onclick="toggle('${did}',this)">${full ? '收起 ▲' : `展开全部 ${props.length} 项 ▼`}</button>`
+    : '');
+}
+
+function cardTools(d) {
+  const pinned = (config.pinned_dids || []).includes(d.did);
+  const size = (config.card_sizes || {})[d.did] || 'medium';
+  const editing = fieldEditing === d.did;
+  return `<div class="card-tools">
+    <button class="${pinned ? 'pinned' : ''}" onclick="togglePin('${d.did}')">${pinned ? '📌 已置顶' : '📌 置顶'}</button>
+    <select onchange="setCardSize('${d.did}',this.value)" title="卡片大小">
+      <option value="small" ${size === 'small' ? 'selected' : ''}>小</option>
+      <option value="medium" ${size === 'medium' ? 'selected' : ''}>中</option>
+      <option value="large" ${size === 'large' ? 'selected' : ''}>大</option>
+    </select>
+    ${editing ? '' : `<button onclick="editFields('${d.did}')">⇅ 字段</button><span class="handle" title="拖动卡片排序">☰</span>`}
+  </div>`;
+}
+
+function devCard(d) {
+  const size = (config.card_sizes || {})[d.did] || 'medium';
+  const limit = SIZE_LIMIT[size] || 5;
+  const editing = fieldEditing === d.did;
+  const rows = editing
+    ? sortedProps(d).map(p => `<div class="drag-item field-item" draggable="true" data-key="${p.key}"><span class="grip">☰</span>${p.name}<em>${p.key}</em></div>`).join('')
+      + `<button class="done-btn" onclick="saveFieldOrder('${d.did}')">✓ 完成字段排序</button>`
+    : propRows(sortedProps(d), expanded.has(d.did), d.did, limit);
+  const badge = d.online === false
+    ? '<span class="badge off">离线</span>'
+    : '<span class="badge on">在线</span>';
+  return `<div class="dev size-${size}" data-did="${d.did}" ${editMode && !editing ? 'draggable="true"' : ''}>
+    <div class="dev-head"><div><div class="dev-name">${d.name}</div><div class="dev-model">${d.model}</div></div>${badge}</div>
+    <div class="props ${editing ? 'field-edit' : ''}">${rows}</div>
+    ${d.error ? `<div class="dev-error">${d.error}</div>` : ''}
+    ${editMode ? cardTools(d) : ''}
+  </div>`;
+}
+
+function renderAll() {
+  const all = window._devices || [];
+  const shown = visibleDevices();
+  if (!shown.length) {
+    $('groups').innerHTML = '';
+    $('empty').style.display = 'block';
+    $('empty').innerHTML = all.length
+      ? '没有选中的设备。<br>点击右上角 ⚙ 设置，勾选需要显示的设备。'
+      : (window._loadError || '暂无设备，请确认米家 APP 中已添加设备');
+    return;
+  }
+  $('empty').style.display = 'none';
+  const pinnedDids = config.pinned_dids || [];
+  const pinned = sortByOrder(shown.filter(d => pinnedDids.includes(d.did)));
+  const rest = shown; // 置顶只是额外复制一份，原房间分组里照常保留
+  let html = '';
+  if (pinned.length) {
+    html += `<details class="group pinned" open>
+      <summary class="group-title">📌 置顶设备<span class="group-count">${pinned.length} 台</span></summary>
+      <div class="grid">${pinned.map(devCard).join('')}</div>
+    </details>`;
+  }
+  const groups = groupDevices(rest);
+  html += Object.entries(groups).map(([homeName, rooms]) => {
+    const total = Object.values(rooms).reduce((n, list) => n + list.length, 0);
+    const roomHtml = Object.entries(rooms).map(([roomName, list]) => `
+      <details class="room-block" open>
+        <summary class="room-title">${roomName}<span class="room-count">${list.length} 台</span></summary>
+        <div class="grid">${sortByOrder(list).map(devCard).join('')}</div>
+      </details>`).join('');
+    return `<details class="group" open>
+      <summary class="group-title">${homeName}<span class="group-count">${total} 台</span></summary>
+      ${roomHtml}
+    </details>`;
+  }).join('');
+  $('groups').innerHTML = html;
+  if (editMode) enableCardDrag();
+  if (fieldEditing) {
+    const editList = document.querySelector('.props.field-edit');
+    if (editList) enableDrag(editList);
+  }
+}
+
+async function saveConfig() {
+  await api('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config)
+  });
+}
+
+function toggleEditMode() {
+  editMode = !editMode;
+  fieldEditing = null;
+  $('editBtn').classList.toggle('active', editMode);
+  $('editBtn').textContent = editMode ? '✓ 完成编辑' : '✎ 编辑布局';
+  renderAll();
+}
+
+async function togglePin(did) {
+  const pins = config.pinned_dids || [];
+  config.pinned_dids = pins.includes(did) ? pins.filter(x => x !== did) : [...pins, did];
+  await saveConfig();
+  renderAll();
+}
+
+async function setCardSize(did, size) {
+  config.card_sizes = config.card_sizes || {};
+  config.card_sizes[did] = size;
+  await saveConfig();
+  renderAll();
+}
+
+function editFields(did) {
+  fieldEditing = did;
+  renderAll();
+  const card = document.querySelector(`.dev[data-did="${did}"]`);
+  if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+async function saveFieldOrder(did) {
+  const d = (window._devices || []).find(x => x.did === did);
+  const card = document.querySelector(`.dev[data-did="${did}"]`);
+  if (d && card) {
+    const keys = Array.from(card.querySelectorAll('.field-item')).map(e => e.dataset.key);
+    config.prop_order = config.prop_order || {};
+    config.prop_order[d.model] = keys;
+    await saveConfig();
+  }
+  fieldEditing = null;
+  renderAll();
+}
+
+function enableCardDrag() {
+  document.querySelectorAll('.dev[draggable="true"]').forEach(card => {
+    card.ondragstart = e => { dragSrc = card; card.classList.add('dragging-card'); e.dataTransfer.effectAllowed = 'move'; };
+    card.ondragover = e => e.preventDefault();
+    card.ondrop = e => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== card && dragSrc.parentNode === card.parentNode) {
+        const rect = card.getBoundingClientRect();
+        card.parentNode.insertBefore(dragSrc, e.clientY > rect.top + rect.height / 2 ? card.nextSibling : card);
+        const dids = Array.from(document.querySelectorAll('.dev')).map(el => el.dataset.did);
+        config.device_order = [...new Set(dids)];
+        saveConfig();
+      }
+    };
+    card.ondragend = () => { card.classList.remove('dragging-card'); dragSrc = null; };
+  });
+}
+
+function toggle(did, btn) {
+  if (expanded.has(did)) expanded.delete(did); else expanded.add(did);
+  const card = btn.closest('.dev');
+  const item = (window._devices || []).find(d => d.did === did);
+  if (item && card) {
+    const size = (config.card_sizes || {})[did] || 'medium';
+    card.querySelector('.props').innerHTML = propRows(sortedProps(item), expanded.has(did), did, SIZE_LIMIT[size] || 5);
+  }
+}
+
+async function refresh(force) {
+  try {
+    const s = await api('/api/status' + (force ? '?force=true' : ''));
+    if (!s.logged_in) { showLogin(); return; }
+    $('dashView').style.display = 'block';
+    $('loginView').style.display = 'none';
+    $('bar').style.display = 'flex';
+    $('updated').textContent = s.updated_at || '—';
+    $('interval').textContent = s.refresh_seconds;
+    showNotice(s.error);
+    window._devices = s.devices || [];
+    window._loadError = (s.devices || []).length === 0 && s.error
+      ? '状态加载失败：' + s.error + '<br><br>可在浏览器打开 <b>http://localhost:8765/api/debug</b> 查看诊断详情。'
+      : null;
+    renderAll();
+    startAutoRefresh(s.refresh_seconds);
+  } catch (e) {
+    showNotice('刷新失败：' + e.message);
+  }
+}
+
+/* ============ 设置面板 ============ */
+function deviceCheckHtml(containerId, checkedDids) {
+  const all = window._devices || [];
+  const groups = groupDevices(all);
+  $(containerId).innerHTML = Object.entries(groups).map(([homeName, rooms]) => `
+    <div class="chk-group">
+      <div class="chk-group-title">${homeName}</div>
+      ${Object.entries(rooms).map(([roomName, list]) => `
+        <details class="chk-room" open>
+          <summary class="chk-room-title">${roomName}</summary>
+          ${list.map(d => `<label class="chk-row">
+            <input type="checkbox" value="${d.did}" ${checkedDids.includes(d.did) ? 'checked' : ''}>
+            <span>${d.name}</span><em>${d.model}</em>
+          </label>`).join('')}
+        </details>`).join('')}
+    </div>`).join('') || '<div class="set-desc">暂无设备</div>';
+}
+
+function openSettings() {
+  const all = window._devices || [];
+  const visible = (!config.visible_dids) ? all.map(d => d.did) : config.visible_dids;
+  draftPropOrder = JSON.parse(JSON.stringify(config.prop_order || {}));
+  deviceCheckHtml('deviceChecks', visible);
+  deviceCheckHtml('pinChecks', config.pinned_dids || []);
+
+  $('sizeChecks').innerHTML = all.map(d => {
+    const size = (config.card_sizes || {})[d.did] || 'medium';
+    return `<div class="size-row"><span>${d.name}</span>
+      <select data-did="${d.did}">
+        <option value="small" ${size === 'small' ? 'selected' : ''}>小（3 项）</option>
+        <option value="medium" ${size === 'medium' ? 'selected' : ''}>中（5 项）</option>
+        <option value="large" ${size === 'large' ? 'selected' : ''}>大（12 项 + 加宽）</option>
+      </select></div>`;
+  }).join('') || '<div class="set-desc">暂无设备</div>';
+
+  const ordered = sortByOrder(all);
+  $('deviceOrder').innerHTML = ordered.map(d =>
+    `<div class="drag-item" data-did="${d.did}"><span class="grip">☰</span>${d.name}<em>${d.room_name || ''}</em></div>`
+  ).join('');
+  enableDrag($('deviceOrder'));
+
+  const models = [...new Set(all.map(d => d.model).filter(Boolean))];
+  $('modelSelect').innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
+  currentModel = models[0] || '';
+  renderPropOrder(currentModel);
+  $('settings').style.display = 'flex';
+}
+
+function closeSettings() { $('settings').style.display = 'none'; }
+
+function selectAll(on) {
+  document.querySelectorAll('#deviceChecks input[type=checkbox]').forEach(i => { i.checked = on; });
+}
+
+function renderPropOrder(model) {
+  if (!model) { $('propOrder').innerHTML = '<div class="set-desc">暂无型号</div>'; return; }
+  const dev = (window._devices || []).find(d => d.model === model);
+  if (!dev) return;
+  const keys = [...new Set(dev.props.map(p => p.key))];
+  const order = draftPropOrder[model] || [];
+  const sorted = keys.slice().sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib);
+  });
+  $('propOrder').innerHTML = sorted.map(k => {
+    const p = dev.props.find(x => x.key === k) || { name: k };
+    return `<div class="drag-item" data-key="${k}"><span class="grip">☰</span>${p.name}<em>${k}</em></div>`;
+  }).join('');
+  enableDrag($('propOrder'));
+}
+
+function onModelChange() {
+  if (currentModel) {
+    draftPropOrder[currentModel] = Array.from($('propOrder').querySelectorAll('.drag-item')).map(e => e.dataset.key);
+  }
+  currentModel = $('modelSelect').value;
+  renderPropOrder(currentModel);
+}
+
+let dragSrc = null;
+function enableDrag(container) {
+  container.querySelectorAll('.drag-item').forEach(el => {
+    el.draggable = true;
+    el.ondragstart = e => {
+      dragSrc = el;
+      el.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    };
+    el.ondragover = e => e.preventDefault();
+    el.ondrop = e => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== el) {
+        const rect = el.getBoundingClientRect();
+        container.insertBefore(dragSrc, e.clientY > rect.top + rect.height / 2 ? el.nextSibling : el);
+      }
+    };
+    el.ondragend = () => { el.classList.remove('dragging'); dragSrc = null; };
+  });
+}
+
+async function saveSettings() {
+  if (currentModel) {
+    draftPropOrder[currentModel] = Array.from($('propOrder').querySelectorAll('.drag-item')).map(e => e.dataset.key);
+  }
+  const cardSizes = {};
+  document.querySelectorAll('#sizeChecks select').forEach(s => { cardSizes[s.dataset.did] = s.value; });
+  config = {
+    visible_dids: Array.from(document.querySelectorAll('#deviceChecks input:checked')).map(i => i.value),
+    pinned_dids: Array.from(document.querySelectorAll('#pinChecks input:checked')).map(i => i.value),
+    device_order: Array.from($('deviceOrder').querySelectorAll('.drag-item')).map(e => e.dataset.did),
+    card_sizes: cardSizes,
+    prop_order: draftPropOrder
+  };
+  await api('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config)
+  });
+  expanded.clear();
+  closeSettings();
+  renderAll();
+}
+
+function showLogin() {
+  $('loginView').style.display = 'block';
+  $('dashView').style.display = 'none';
+  $('bar').style.display = 'none';
+  clearInterval(pollTimer);
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+  startLogin();
+}
+
+async function startLogin() {
+  $('qrWrap').innerHTML = '<div class="spinner"></div>';
+  $('loginMsg').textContent = '正在准备二维码…';
+  await api('/api/login/start', { method: 'POST' });
+  clearInterval(pollTimer);
+  pollTimer = setInterval(checkLogin, 1500);
+  checkLogin();
+}
+
+async function checkLogin() {
+  try {
+    const s = await api('/api/login/status');
+    if (s.status === 'waiting' && s.qr) {
+      $('qrWrap').innerHTML = `<img src="${s.qr}" alt="扫码二维码">`;
+      $('loginMsg').textContent = s.message || '请用米家 APP 扫码';
+    } else if (s.status === 'success') {
+      clearInterval(pollTimer);
+      $('loginMsg').textContent = '授权成功，正在加载设备…';
+      await refresh(true);
+    } else if (s.status === 'failed') {
+      clearInterval(pollTimer);
+      $('loginMsg').textContent = '登录失败：' + s.message;
+      $('qrWrap').innerHTML = '<button class="primary" onclick="startLogin()">重新扫码</button>';
+    } else if (s.status === 'starting') {
+      $('loginMsg').textContent = s.message || '正在获取二维码…';
+    }
+  } catch (e) { /* 网络抖动时忽略，下轮重试 */ }
+}
+
+async function logout() {
+  await api('/api/logout', { method: 'POST' });
+  expanded.clear();
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {} };
+  showLogin();
+}
+
+(async function init() {
+  try { config = await api('/api/config'); } catch (e) { /* 用默认配置 */ }
+  const s = await api('/api/status');
+  if (s.logged_in) {
+    await refresh(true);
+  } else {
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>

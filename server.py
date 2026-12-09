@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""米家设备状态看板 - 后端服务
+功能：扫码授权（米家APP）+ 实时刷新设备状态（只读，不含任何控制指令）
+"""
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+# 依赖自检：缺任何一个就一次性装齐，再重新启动自身
+_REQUIRED = {"qrcode": "qrcode", "uvicorn": "uvicorn", "fastapi": "fastapi", "mijiaAPI": "mijiaAPI"}
+_missing = [name for module, name in _REQUIRED.items() if importlib.util.find_spec(module) is None]
+if _missing:
+    print("缺少依赖：" + ", ".join(_missing))
+    print("正在自动安装，请稍候…")
+    try:
+        subprocess.check_call([
+            sys.executable, "-m", "pip", "install", "-r",
+            str(Path(__file__).resolve().with_name("requirements.txt"))
+        ])
+    except Exception as exc:
+        print(f"自动安装失败：{exc}")
+        print("请手动执行：python -m pip install -r requirements.txt")
+        sys.exit(1)
+    subprocess.check_call([sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
+    sys.exit(0)
+
+import base64
+import io
+import json
+import threading
+import time
+from datetime import datetime
+
+import qrcode
+import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from mijiaAPI import get_device_info, mijiaAPI
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+STATIC_DIR = BASE_DIR / "static"
+STATIC_DIR.mkdir(exist_ok=True)
+
+app = FastAPI(title="米家设备状态看板")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+_lock = threading.Lock()
+_api = mijiaAPI(auth_data_path=str(DATA_DIR))
+_login = {"status": "idle", "qr": None, "message": ""}
+_cache = {"devices": [], "updated_at": None, "error": None}
+
+BATCH_SIZE = 20
+REFRESH_SECONDS = 15
+CONFIG_PATH = DATA_DIR / "config.json"
+DEFAULT_CONFIG = {
+    "visible_dids": None,
+    "pinned_dids": [],
+    "device_order": [],
+    "card_sizes": {},
+    "prop_order": {},
+}
+
+
+def _new_api():
+    """重新实例化，重新读取磁盘上的 auth.json（扫码后 token 已落盘）"""
+    return mijiaAPI(auth_data_path=str(DATA_DIR))
+
+
+def _logged_in() -> bool:
+    """按本地凭证文件判断登录态，不做网络探测（available 会发请求，容易误判为未登录）"""
+    auth_file = DATA_DIR / "auth.json"
+    if not auth_file.exists():
+        return False
+    try:
+        data = json.loads(auth_file.read_text(encoding="utf-8"))
+        return all(data.get(k) for k in ("serviceToken", "ssecurity", "userId", "cUserId"))
+    except Exception:
+        return False
+
+
+def _format_value(value, prop: dict):
+    """把原始属性值转成 (显示文本, 简短类型)"""
+    if isinstance(value, bool):
+        return ("开" if value else "关"), "switch"
+    if value is None:
+        return "—", "none"
+    value_list = prop.get("value-list") or []
+    for item in value_list:
+        if item.get("value") == value:
+            return str(item.get("description", value)), "enum"
+    if isinstance(value, float):
+        return f"{value:.2f}".rstrip("0").rstrip("."), "number"
+    return str(value), "text"
+
+
+def _read_devices(api) -> list:
+    """读取全部设备的可读属性（只读，绝不调用 set/run_action）"""
+    try:
+        homes = api.get_homes_list()
+        home_names = {}
+        did_location = {}
+        for h in homes:
+            hid = str(h.get("id"))
+            home_names[hid] = h.get("name") or "未命名家庭"
+            # 米家设备的房间归属不在设备字段里，而在家庭的 roomlist[*].dids 中
+            for room in (h.get("roomlist") or []):
+                room_id = str(room.get("id") or room.get("iid") or "")
+                room_name = room.get("name") or "未命名房间"
+                for did in (room.get("dids") or []):
+                    did_location[str(did)] = (hid, room_id, room_name)
+    except Exception:
+        home_names, did_location = {}, {}
+
+    devices = list(api.get_devices_list())
+    try:
+        shared = api.get_shared_devices_list()
+        known = {d.get("did") for d in devices}
+        devices.extend(d for d in shared if d.get("did") not in known)
+    except Exception:
+        pass
+
+    result = []
+    for dev in devices:
+        did = dev.get("did", "")
+        home_id = str(dev.get("home_id") or "")
+        location = did_location.get(str(did))
+        if location:
+            home_id = home_id or location[0]
+            room_id, room_name = location[1], location[2]
+        else:
+            room_id, room_name = "", ("共享设备" if not home_id else "未分配房间")
+        item = {
+            "did": did,
+            "name": dev.get("name") or dev.get("model", "未知设备"),
+            "model": dev.get("model", ""),
+            "home_id": home_id,
+            "home_name": home_names.get(home_id, "共享设备" if not home_id else "未分组"),
+            "room_id": room_id,
+            "room_name": room_name,
+            "props": [],
+            "error": None,
+            "online": False,
+        }
+        spec_type = dev.get("spec_type")
+        if not spec_type:
+            item["error"] = "设备未提供 spec_type，无法解析属性"
+            result.append(item)
+            continue
+
+        try:
+            info = get_device_info(spec_type, cache_path=DATA_DIR)
+            readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+            selectors = []
+            for p in readable:
+                method = p.get("method") or {}
+                siid, piid = method.get("siid"), method.get("piid")
+                if siid is None or piid is None:
+                    continue
+                selectors.append({"did": did, "siid": siid, "piid": piid})
+
+            values = []
+            for i in range(0, len(selectors), BATCH_SIZE):
+                batch = selectors[i:i + BATCH_SIZE]
+                got = api.get_devices_prop(batch)
+                values.extend(got if isinstance(got, list) else [got])
+
+            vmap = {
+                (v.get("did"), v.get("siid"), v.get("piid")): v
+                for v in values if isinstance(v, dict)
+            }
+
+            for p in readable:
+                method = p.get("method") or {}
+                v = vmap.get((did, method.get("siid"), method.get("piid")), {})
+                code = v.get("code", -1)
+                raw = v.get("value")
+                display, kind = _format_value(raw, p) if code == 0 else ("读取失败", "none")
+                item["props"].append({
+                    "name": p.get("description") or p.get("name", ""),
+                    "key": p.get("name", ""),
+                    "value": display,
+                    "raw": raw if code == 0 else None,
+                    "kind": kind,
+                    "code": code,
+                })
+            # 云端缓存值即使设备离线也能读成功，必须用米家设备自带的 isOnline 判断
+            online_raw = dev.get("isOnline")
+            if online_raw is None:
+                item["online"] = any(p["code"] == 0 for p in item["props"])
+            else:
+                item["online"] = online_raw in (True, 1, "1", "true", "True")
+        except Exception as exc:
+            item["error"] = f"{type(exc).__name__}: {exc}"
+            item["online"] = False
+        result.append(item)
+    return result
+
+
+def _refresh(force: bool = False) -> dict:
+    now = time.time()
+    if not force and _cache["devices"] and _cache["updated_at"]:
+        if now - _cache["updated_at"] < REFRESH_SECONDS:
+            return _snapshot()
+    if not _logged_in():
+        _cache["error"] = "未登录"
+        return _snapshot()
+    try:
+        devices = _read_devices(_api)
+        _cache.update(devices=devices, updated_at=now, error=None)
+        if not devices:
+            print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
+    except Exception as exc:
+        _cache["error"] = f"{type(exc).__name__}: {exc}"
+        print(f"[看板] 读取设备失败: {type(exc).__name__}: {exc}", flush=True)
+        import traceback
+        traceback.print_exc()
+    return _snapshot()
+
+
+def _snapshot() -> dict:
+    return {
+        "logged_in": _logged_in(),
+        "devices": _cache["devices"],
+        "updated_at": datetime.fromtimestamp(_cache["updated_at"]).strftime("%H:%M:%S")
+        if _cache["updated_at"] else None,
+        "error": _cache["error"],
+        "refresh_seconds": REFRESH_SECONDS,
+    }
+
+
+def _do_qr_login():
+    global _api
+    try:
+        login_data = _api._get_qr_login_data()
+        if login_data.get("refreshed"):
+            _login.update(status="success", message="Token 仍有效，无需重新扫码")
+            _refresh(force=True)
+            return
+
+        qr = qrcode.QRCode(border=2, box_size=8)
+        qr.add_data(login_data["loginUrl"])
+        qr.make(fit=True)
+        image = qr.make_image(fill_color="#111111", back_color="white")
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        qr_png = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+        _login.update(status="waiting", qr=qr_png, message="请用米家 APP 扫码并在手机上确认")
+
+        # 必须用同一个实例完成登录：二维码阶段生成的 ua / deviceId 与长轮询必须一致
+        _api._complete_qr_login(login_data)
+        print(f"[看板] 登录完成，凭证字段: {sorted(_api.auth_data.keys())}", flush=True)
+        _login.update(status="success", message="授权成功")
+        _refresh(force=True)
+    except Exception as exc:
+        _login.update(status="failed", message=f"{type(exc).__name__}: {exc}")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/status")
+def api_status(force: bool = False):
+    with _lock:
+        return _refresh(force)
+
+
+@app.get("/api/config")
+def api_get_config():
+    """读取完整界面偏好配置"""
+    data = {}
+    if CONFIG_PATH.exists():
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    result = dict(DEFAULT_CONFIG)
+    result.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
+    return result
+
+
+@app.post("/api/config")
+def api_set_config(body: dict):
+    """保存完整界面偏好配置"""
+    with _lock:
+        data = {k: body.get(k, DEFAULT_CONFIG[k]) for k in DEFAULT_CONFIG}
+        CONFIG_PATH.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return {"status": "ok", "config": data}
+
+
+@app.get("/api/debug")
+def api_debug():
+    """诊断接口：浏览器访问 /api/debug 查看登录态与设备读取情况"""
+    import traceback
+    info = {"logged_in": _logged_in(), "cache_devices": len(_cache.get("devices") or []),
+            "cache_error": _cache.get("error"), "cache_updated_at": _cache.get("updated_at")}
+    auth_file = DATA_DIR / "auth.json"
+    info["auth_file_exists"] = auth_file.exists()
+    if auth_file.exists():
+        try:
+            data = json.loads(auth_file.read_text(encoding="utf-8"))
+            info["auth_keys"] = sorted(data.keys())
+            info["has_serviceToken"] = bool(data.get("serviceToken"))
+        except Exception as exc:
+            info["auth_read_error"] = str(exc)
+    try:
+        info["api_available"] = bool(_api.available)
+    except Exception as exc:
+        info["api_available_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        homes = _api.get_homes_list()
+        info["homes_count"] = len(homes)
+        info["homes_sample"] = [{k: h.get(k) for k in ("id", "name")} for h in homes[:3]]
+        info["rooms_sample"] = [
+            {"home": h.get("name"), "rooms": [
+                {"id": r.get("id"), "name": r.get("name"),
+                 "dids_count": len(r.get("dids") or [])}
+                for r in (h.get("roomlist") or [])[:5]
+            ]} for h in homes[:2]
+        ]
+    except Exception as exc:
+        info["homes_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        devices = _api.get_devices_list()
+        info["devices_count"] = len(devices)
+        fields = ("did", "name", "model", "spec_type", "home_id", "room_id", "room_name")
+        sample_source = _cache.get("devices") or devices
+        info["devices_sample"] = [{k: d.get(k) for k in fields} for d in sample_source[:3]]
+        info["raw_devices_sample"] = [{k: d.get(k) for k in fields} for d in devices[:3]]
+    except Exception as exc:
+        info["devices_error"] = f"{type(exc).__name__}: {exc}"
+        info["devices_traceback"] = traceback.format_exc()[-1200:]
+    return info
+
+
+@app.post("/api/login/start")
+def api_login_start():
+    with _lock:
+        if _logged_in():
+            _refresh(force=True)
+            return {"status": "success", "message": "已登录，无需扫码"}
+        _login.update(status="starting", qr=None, message="正在获取二维码…")
+    threading.Thread(target=_do_qr_login, daemon=True).start()
+    return {"status": "starting"}
+
+
+@app.get("/api/login/status")
+def api_login_status():
+    return dict(_login)
+
+
+@app.post("/api/logout")
+def api_logout():
+    global _api, _login, _cache
+    with _lock:
+        auth_file = DATA_DIR / "auth.json"
+        if auth_file.exists():
+            auth_file.unlink()
+        _api = _new_api()
+        _login = {"status": "idle", "qr": None, "message": ""}
+        _cache = {"devices": [], "updated_at": None, "error": None}
+    return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    print(f"米家设备状态看板: http://localhost:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

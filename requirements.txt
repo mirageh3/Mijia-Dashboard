@@ -1,0 +1,5 @@
+# 直接依赖；requests / tzlocal / pycryptodome 等传递依赖由 pip 自动安装
+mijiaAPI>=5.0.0
+fastapi>=0.110
+uvicorn>=0.27
+qrcode>=7.4
