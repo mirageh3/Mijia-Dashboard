@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""米家设备状态看板 - 后端服务
-功能：扫码授权（米家APP）+ 实时刷新设备状态（只读，不含任何控制指令）
+"""米家设备状态看板 - 后端服务（control 分支）
+功能：扫码授权（米家APP）+ 实时刷新设备状态 + 开关通断控制
+
+控制范围：仅对已手动加入"设备控制"分组的设备，且仅允许写其规格中
+type=bool 且 rw 含 w 的通断属性（即各路开关 on）。配置类（uint）属性一律拒绝。
+所有写操作均记录日志。
 """
 import importlib.util
 import subprocess
@@ -64,6 +68,8 @@ DEFAULT_CONFIG = {
     "prop_order": {},
     "pinned_columns": 0,
     "room_columns": {},
+    "control_dids": [],        # 加入"设备控制"分组的设备
+    "control_columns": 0,      # 设备控制分组每行卡片数，0=自动
 }
 
 
@@ -144,6 +150,7 @@ def _read_devices(api) -> list:
             "room_id": room_id,
             "room_name": room_name,
             "props": [],
+            "controls": [],   # 可写的通断属性（type=bool 且 rw 含 w），供"设备控制"分组使用
             "error": None,
             "online": False,
         }
@@ -189,6 +196,28 @@ def _read_devices(api) -> list:
                     "kind": kind,
                     "code": code,
                 })
+
+            # 收集可控通断属性：仅 type=bool 且 rw 含 w（各路开关 on）
+            # 配置类属性（night-close-enable / poweroff-memory / disable-btn 等）均为 uint，一律不纳入
+            for p in info.get("properties", []):
+                if p.get("type") != "bool" or "w" not in (p.get("rw") or ""):
+                    continue
+                method = p.get("method") or {}
+                siid, piid = method.get("siid"), method.get("piid")
+                if siid is None or piid is None:
+                    continue
+                v = vmap.get((did, siid, piid), {})
+                code = v.get("code", -1)
+                raw = v.get("value")
+                item["controls"].append({
+                    "name": p.get("description") or p.get("name", ""),
+                    "key": p.get("name", ""),
+                    "siid": siid,
+                    "piid": piid,
+                    "on": (raw is True) if code == 0 else None,  # True=开 False=关 None=未知
+                    "code": code,
+                })
+
             # 云端缓存值即使设备离线也能读成功，必须用米家设备自带的 isOnline 判断
             online_raw = dev.get("isOnline")
             if online_raw is None:
@@ -336,6 +365,75 @@ def api_set_config(body: dict):
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     return {"status": "ok", "config": data}
+
+
+@app.post("/api/control")
+def api_control(body: dict):
+    """开关通断控制：仅允许对已加入控制分组、且声明为可写 bool 的属性下发
+
+    安全约束（防止被构造成任意属性写入）：
+      1. did 必须在 config.control_dids 白名单内
+      2. (did, siid, piid) 必须命中当前缓存中该设备的 controls 列表
+      3. value 必须为 bool
+    所有写操作（含拒绝）均写日志。
+    """
+    did = str(body.get("did", ""))
+    siid = body.get("siid")
+    piid = body.get("piid")
+    value = body.get("value")
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    # 参数与类型校验
+    if not did or isinstance(siid, bool) or isinstance(piid, bool) \
+            or not isinstance(siid, int) or not isinstance(piid, int) \
+            or not isinstance(value, bool):
+        print(f"[控制][拒绝] {ts} 参数不合法 did={did} siid={siid} piid={piid} value={value!r}", flush=True)
+        return JSONResponse({"ok": False, "error": "参数不合法：did/siid/piid/value 无效"}, status_code=400)
+
+    if not _logged_in():
+        print(f"[控制][拒绝] {ts} 未登录 did={did}", flush=True)
+        return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
+
+    with _lock:
+        # 白名单 1：设备必须在控制分组
+        try:
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+        except Exception:
+            cfg = {}
+        control_dids = cfg.get("control_dids", DEFAULT_CONFIG["control_dids"]) or []
+        if did not in [str(x) for x in control_dids]:
+            print(f"[控制][拒绝] {ts} 设备未加入控制分组 did={did}", flush=True)
+            return JSONResponse({"ok": False, "error": "设备未加入设备控制分组"}, status_code=403)
+
+        # 白名单 2：属性必须命中缓存中声明的可控通断属性
+        dev = next((d for d in (_cache.get("devices") or []) if str(d.get("did")) == did), None)
+        allowed = None
+        if dev:
+            allowed = next((c for c in (dev.get("controls") or [])
+                            if c.get("siid") == siid and c.get("piid") == piid), None)
+        if not allowed:
+            print(f"[控制][拒绝] {ts} 属性不在可控白名单 did={did} siid={siid} piid={piid}", flush=True)
+            return JSONResponse({"ok": False, "error": "该属性不允许控制"}, status_code=403)
+
+    # 下发写指令
+    cname = allowed.get("name", "")
+    try:
+        ret = _api.set_devices_prop({"did": did, "siid": siid, "piid": piid, "value": value})
+        r = ret[0] if isinstance(ret, list) and ret else (ret if isinstance(ret, dict) else {})
+        code = r.get("code", -1)
+        ok = code in (0, 1)
+        print(f"[控制][{'成功' if ok else '失败'}] {ts} did={did} {cname} "
+              f"siid={siid} piid={piid} -> {'开' if value else '关'} code={code}", flush=True)
+        if not ok:
+            return JSONResponse({"ok": False, "error": f"设备返回错误码 {code}",
+                                 "code": code, "raw": r}, status_code=502)
+        # 写成功后清缓存更新时间，触发一次后台刷新，让状态尽快回读一致
+        with _lock:
+            _cache["updated_at"] = None
+        return {"ok": True, "code": code, "value": value}
+    except Exception as exc:
+        print(f"[控制][异常] {ts} did={did} {cname} {type(exc).__name__}: {exc}", flush=True)
+        return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=500)
 
 
 @app.get("/api/debug")

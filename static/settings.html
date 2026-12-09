@@ -73,6 +73,7 @@
       <a href="/settings/size" data-section="size">③ 卡片大小</a>
       <a href="/settings/order" data-section="order">④ 设备排序</a>
       <a href="/settings/fields" data-section="fields">⑤ 字段顺序</a>
+      <a href="/settings/control" data-section="control">⑥ 设备控制</a>
       <a class="back" href="/">← 返回看板</a>
     </nav>
   </aside>
@@ -83,8 +84,8 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const SECTIONS = ['index', 'devices', 'pinned', 'size', 'order', 'fields'];
-let config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {} };
+const SECTIONS = ['index', 'devices', 'pinned', 'size', 'order', 'fields', 'control'];
+let config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0 };
 let devices = [];
 let dragSrc = null;
 let draftPropOrder = {};
@@ -122,8 +123,9 @@ async function saveConfig(tipEl) {
   }
 }
 
-function checkboxHtml(containerId, checkedDids) {
-  const groups = groupDevices(devices);
+function checkboxHtml(containerId, checkedDids, filterFn) {
+  const source = filterFn ? devices.filter(filterFn) : devices;
+  const groups = groupDevices(source);
   $(containerId).innerHTML = Object.entries(groups).map(([home, rooms]) => `
     <div class="panel">
       <div class="panel-title">${home}</div>
@@ -202,6 +204,11 @@ function initSection(section) {
     const models = [...new Set(devices.map(d => d.model).filter(Boolean))];
     $('modelSelect').innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
     renderModelFields();
+  } else if (section === 'control') {
+    // 仅列出具有可写 bool 通断属性的设备（如墙壁开关）
+    checkboxHtml('controlList', config.control_dids || [], d => (d.controls || []).length > 0);
+    const cc = parseInt(config.control_columns || 0, 10) || 0;
+    $('controlCols').value = String(cc);
   }
 }
 
@@ -232,6 +239,11 @@ async function saveFields() {
   }
   config.prop_order = draftPropOrder;
   await saveConfig($('tipFields'));
+}
+async function saveControl() {
+  config.control_dids = Array.from(document.querySelectorAll('#controlList input:checked')).map(i => i.value);
+  config.control_columns = parseInt($('controlCols').value, 10) || 0;
+  await saveConfig($('tipControl'));
 }
 
 (async function init() {

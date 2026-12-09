@@ -62,6 +62,24 @@
     color: var(--muted); margin: 0 0 12px; }
   .pin-settings select { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line);
     border-radius: 6px; background: #fff; }
+
+  /* 设备控制分组 */
+  .group.control .group-title { color: #0284c7; }
+  .ctrl-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .ctrl-name { font-size: 13px; font-weight: 700; margin-bottom: 12px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .lamps { display: flex; flex-wrap: wrap; gap: 9px; }
+  .lamp { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 64px; padding: 8px 4px;
+    border: 1px solid var(--line); border-radius: 10px; background: #fafafa; font-size: 11px;
+    color: var(--muted); transition: .18s; }
+  .lamp svg { width: 30px; height: 30px; transition: .18s; }
+  .lamp.off svg { fill: #cbd5e1; }
+  .lamp.on svg { fill: #fbbf24; filter: drop-shadow(0 0 6px rgba(251,191,36,.85)); }
+  .lamp.on { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+  .lamp:disabled { opacity: .55; cursor: wait; }
+  .lamp:hover:not(:disabled) { border-color: var(--brand); }
+  .ctrl-na { font-size: 12px; color: #9ca3af; }
+
   .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
     box-shadow: 0 2px 8px rgba(0,0,0,.03); }
   .dev.size-large { grid-column: span 2; border-left: 3px solid var(--brand); }
@@ -143,9 +161,12 @@ let fieldEditing = null;
 let dragSrc = null;
 let config = {
   visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
-  pinned_columns: 0, room_columns: {}
+  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
+// 灯泡图标：亮=点亮灯（橙黄发光），灭=关闭灯（灰）
+const BULB_ON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-4.2 12.6c.6.5 1.2 1.3 1.4 2.1L9.6 18h4.8l.4-1.3c.2-.8.8-1.6 1.4-2.1A7 7 0 0 0 12 2Zm0 2a5 5 0 0 1 3 9c-.9.7-1.6 1.7-1.8 2.7h-2.4C10.6 14.7 9.9 13.7 9 13a5 5 0 0 1 3-9Zm-2 16h4v1.2a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1Z"/></svg>';
+const BULB_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-4.2 12.6c.6.5 1.2 1.3 1.4 2.1L9.6 18h4.8l.4-1.3c.2-.8.8-1.6 1.4-2.1A7 7 0 0 0 12 2Zm0 2a5 5 0 0 1 3 9c-.9.7-1.6 1.7-1.8 2.7h-2.4C10.6 14.7 9.9 13.7 9 13a5 5 0 0 1 3-9Zm-2 16h4v1.2a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1Z"/></svg>';
 
 function startAutoRefresh(seconds) {
   if (refreshTimer) clearInterval(refreshTimer);
@@ -212,10 +233,13 @@ function propRows(props, full, did, limit) {
 
 function cardTools(d) {
   const pinned = (config.pinned_dids || []).includes(d.did);
+  const controlled = (config.control_dids || []).includes(d.did);
+  const canControl = (d.controls || []).length > 0;
   const size = (config.card_sizes || {})[d.did] || 'medium';
   const editing = fieldEditing === d.did;
   return `<div class="card-tools">
     <button class="${pinned ? 'pinned' : ''}" onclick="togglePin('${d.did}')">${pinned ? '📌 已置顶' : '📌 置顶'}</button>
+    ${canControl ? `<button class="${controlled ? 'pinned' : ''}" onclick="toggleControl('${d.did}')">${controlled ? '🔌 已加入控制' : '🔌 加入控制'}</button>` : ''}
     <select onchange="setCardSize('${d.did}',this.value)" title="卡片大小">
       <option value="small" ${size === 'small' ? 'selected' : ''}>小</option>
       <option value="medium" ${size === 'medium' ? 'selected' : ''}>中</option>
@@ -241,6 +265,32 @@ function devCard(d) {
     <div class="props ${editing ? 'field-edit' : ''}">${rows}</div>
     ${d.error ? `<div class="dev-error">${d.error}</div>` : ''}
     ${editMode ? cardTools(d) : ''}
+  </div>`;
+}
+
+function shortControlName(name) {
+  // "Switch Status / 左键" -> "左键"
+  const parts = String(name || '').split('/');
+  const tail = (parts[parts.length - 1] || '').trim();
+  return tail.length <= 12 ? tail : tail.slice(0, 12);
+}
+
+function controlCard(d) {
+  const ctrls = d.controls || [];
+  const offline = d.online === false;
+  const lamps = ctrls.map((c, idx) => {
+    const on = c.on === true;
+    const unknown = c.on === null || c.code !== 0;
+    const cls = unknown ? 'off' : (on ? 'on' : 'off');
+    const svg = on && !unknown ? BULB_ON : BULB_OFF;
+    const title = `${d.name} · ${c.name}（${unknown ? '状态未知' : (on ? '开，点击关闭' : '关，点击开启')}）`;
+    return `<button class="lamp ${cls}" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
+      data-idx="${idx}" onclick="toggleSwitch(this)" ${offline || unknown ? 'disabled' : ''} title="${title}">
+      ${svg}<span>${shortControlName(c.name)}</span></button>`;
+  }).join('');
+  return `<div class="ctrl-card" data-did="${d.did}">
+    <div class="ctrl-name">${d.name}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
+    <div class="lamps">${lamps || '<span class="ctrl-na">无可控制按键</span>'}</div>
   </div>`;
 }
 
@@ -275,6 +325,24 @@ function renderAll() {
       <div class="grid ${cols > 0 ? 'fixed-grid' : ''}" ${cols > 0 ? `style="--cols:${cols}"` : ''}>${pinned.map(devCard).join('')}</div>
     </details>`;
   }
+
+  // 设备控制分组：对已加入 control_dids 且含可控属性的设备，渲染简洁灯卡片（复制显示，不移出原房间）
+  const controlDids = config.control_dids || [];
+  const controlled = sortByOrder(shown.filter(d => controlDids.includes(d.did) && (d.controls || []).length));
+  if (controlled.length) {
+    const ccols = parseInt(config.control_columns || 0, 10) || 0;
+    const ccTool = editMode ? `<div class="pin-settings">设备控制区每排显示
+        <select onchange="setControlCols(this.value)">
+          <option value="0" ${ccols === 0 ? 'selected' : ''}>自动</option>
+          ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${ccols === n ? 'selected' : ''}>${n} 个</option>`).join('')}
+        </select> 张卡片</div>` : '';
+    html += `<details class="group control" data-key="__control" ${openAttr('__control')}>
+      <summary class="group-title">🔌 设备控制<span class="group-count">${controlled.length} 台</span></summary>
+      ${ccTool}
+      <div class="grid ${ccols > 0 ? 'fixed-grid' : ''}" ${ccols > 0 ? `style="--cols:${ccols}"` : ''}>${controlled.map(controlCard).join('')}</div>
+    </details>`;
+  }
+
   const groups = groupDevices(rest);
   html += Object.entries(groups).sort((a, b) => a[0].localeCompare(b[0], 'zh-CN')).map(([homeName, rooms]) => {
     const total = Object.values(rooms).reduce((n, list) => n + list.length, 0);
@@ -346,6 +414,51 @@ async function togglePin(did) {
   config.pinned_dids = pins.includes(did) ? pins.filter(x => x !== did) : [...pins, did];
   await saveConfig();
   renderAll();
+}
+
+async function toggleControl(did) {
+  const arr = config.control_dids || [];
+  config.control_dids = arr.includes(did) ? arr.filter(x => x !== did) : [...arr, did];
+  await saveConfig();
+  renderAll();
+}
+
+async function setControlCols(n) {
+  config.control_columns = parseInt(n, 10) || 0;
+  await saveConfig();
+  renderAll();
+}
+
+// 点击灯泡切换通断：乐观更新 UI，失败回滚，成功后触发后台刷新回读一致状态
+async function toggleSwitch(btn) {
+  if (btn.disabled) return;
+  const { did, siid, piid } = btn.dataset;
+  const label = btn.querySelector('span') ? btn.querySelector('span').textContent : '';
+  const wasOn = btn.classList.contains('on');
+  const target = !wasOn;
+  // 乐观更新
+  btn.classList.toggle('on', target);
+  btn.classList.toggle('off', !target);
+  btn.innerHTML = (target ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+  btn.disabled = true;
+  try {
+    const r = await api('/api/control', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ did, siid: parseInt(siid, 10), piid: parseInt(piid, 10), value: target })
+    });
+    if (!r.ok) throw new Error(r.error || ('错误码 ' + r.code));
+    // 下发成功：清时间戳触发一次后台刷新（后端已清 updated_at），稍后显示真实回读状态
+    setTimeout(() => refresh(false), 900);
+  } catch (e) {
+    // 失败回滚到原状态
+    btn.classList.toggle('on', wasOn);
+    btn.classList.toggle('off', !wasOn);
+    btn.innerHTML = (wasOn ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+    showNotice('控制失败：' + e.message);
+    setTimeout(() => showNotice(''), 4000);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function setCardSize(did, size) {
@@ -500,7 +613,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {} };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0 };
   showLogin();
 }
 

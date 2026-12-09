@@ -1,0 +1,20 @@
+<h2>设备控制 <span class="tip" id="tipControl"></span></h2>
+<p class="desc">仅支持<b>通断控制</b>。勾选开关类设备（含可写通断属性的设备），加入首页置顶区下方的"🔌 设备控制"分组。每个按键显示一盏灯：点亮=开、熄灭=关，点击即可切换。<br>此功能只写设备的开关（on）属性，<b>不会改动夜间指示灯、断电记忆、按键配置等参数</b>。灯状态随首页一起定时 / 手动刷新。</p>
+<div class="panel">
+  <div class="panel-title">控制区每行卡片数（不影响其他分组）</div>
+  <div class="size-row">
+    <span>设备控制分组每排显示</span>
+    <select id="controlCols">
+      <option value="0">自动</option>
+      <option value="1">1 个</option>
+      <option value="2">2 个</option>
+      <option value="3">3 个</option>
+      <option value="4">4 个</option>
+      <option value="5">5 个</option>
+      <option value="6">6 个</option>
+    </select>
+  </div>
+</div>
+<div class="panel-title" style="margin-top:6px">加入控制的设备（仅列出支持通断的开关）</div>
+<div id="controlList"></div>
+<div class="actions"><button class="primary" onclick="saveControl()">保存设置</button></div>
