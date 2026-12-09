@@ -62,6 +62,7 @@ DEFAULT_CONFIG = {
     "device_order": [],
     "card_sizes": {},
     "prop_order": {},
+    "pinned_columns": 0,
 }
 
 

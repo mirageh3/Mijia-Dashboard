@@ -56,6 +56,12 @@
   .room-count { font-size: 11px; font-weight: 400; color: #9ca3af; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+  .grid.pinned-grid { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+  .grid.pinned-grid .dev.size-large { grid-column: span 1; border-left: none; }
+  .pin-settings { display: flex; align-items: center; gap: 8px; font-size: 12px;
+    color: var(--muted); margin: 0 0 12px; }
+  .pin-settings select { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; }
   .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
     box-shadow: 0 2px 8px rgba(0,0,0,.03); }
   .dev.size-large { grid-column: span 2; border-left: 3px solid var(--brand); }
@@ -136,7 +142,7 @@
     var p = String(path).split('?')[0];
     var data;
     if (p === '/api/status') data = isLogin ? NOT_LOGIN : DASH;
-    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}};
+    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0};
     else if (p === '/api/login/status') data = isLogin
       ? {status: 'waiting', qr: QR, message: '请用米家 APP 扫码并在手机上确认'}
       : {status: 'idle', qr: null, message: ''};
@@ -157,7 +163,7 @@ let editMode = false;
 let fieldEditing = null;
 let dragSrc = null;
 let config = {
-  visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}
+  visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 
@@ -275,11 +281,18 @@ function renderAll() {
   const pinnedDids = config.pinned_dids || [];
   const pinned = sortByOrder(shown.filter(d => pinnedDids.includes(d.did)));
   const rest = shown;
+  const cols = parseInt(config.pinned_columns || 0, 10) || 0;
+  const pinTool = editMode ? `<div class="pin-settings">置顶区每排显示
+      <select onchange="setPinnedCols(this.value)">
+        <option value="0" ${cols === 0 ? 'selected' : ''}>自动</option>
+        ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${cols === n ? 'selected' : ''}>${n} 个</option>`).join('')}
+      </select> 张卡片</div>` : '';
   let html = '';
   if (pinned.length) {
     html += `<details class="group pinned" data-key="__pinned" ${openAttr('__pinned')}>
       <summary class="group-title">📌 置顶设备<span class="group-count">${pinned.length} 台</span></summary>
-      <div class="grid">${pinned.map(devCard).join('')}</div>
+      ${pinTool}
+      <div class="grid ${cols > 0 ? 'pinned-grid' : ''}" ${cols > 0 ? `style="--cols:${cols}"` : ''}>${pinned.map(devCard).join('')}</div>
     </details>`;
   }
   const groups = groupDevices(rest);
@@ -350,6 +363,12 @@ async function togglePin(did) {
 async function setCardSize(did, size) {
   config.card_sizes = config.card_sizes || {};
   config.card_sizes[did] = size;
+  await saveConfig();
+  renderAll();
+}
+
+async function setPinnedCols(n) {
+  config.pinned_columns = parseInt(n, 10) || 0;
   await saveConfig();
   renderAll();
 }
@@ -486,7 +505,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {} };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0 };
   showLogin();
 }
 
