@@ -72,6 +72,7 @@ DEFAULT_CONFIG = {
     "control_columns": 0,      # 设备控制分组每行卡片数，0=自动
     "control_names": {},       # 按键自定义名称：{"did|siid|piid": "名称"}（旧灯卡片）
     "control_fields": {},      # 自定义控制字段：{"did": [{"siid":, "piid":, "label": ""}]}
+    "control_order": [],       # 设备控制分组内卡片的自定义顺序（did 列表）
 }
 
 

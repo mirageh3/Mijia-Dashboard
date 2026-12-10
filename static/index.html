@@ -204,7 +204,7 @@ let fieldEditing = null;
 let dragSrc = null;
 let config = {
   visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
-  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {}
+  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {}, control_order: []
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 // 灯泡图标：亮=点亮灯（橙黄发光），灭=关闭灯（灰）
@@ -249,6 +249,16 @@ function sortByOrder(list) {
     const ia = order.indexOf(a.did), ib = order.indexOf(b.did);
     const pa = ia < 0 ? 9999 : ia, pb = ib < 0 ? 9999 : ib;
     // 未在自定义顺序里的设备按 did 排序，避免每次刷新后顺序漂移
+    return (pa - pb) || String(a.did).localeCompare(String(b.did));
+  });
+}
+
+// 设备控制分组的独立顺序：优先 control_order，未列入的按 did 排序
+function sortByControlOrder(list) {
+  const order = config.control_order || [];
+  return list.slice().sort((a, b) => {
+    const ia = order.indexOf(a.did), ib = order.indexOf(b.did);
+    const pa = ia < 0 ? 9999 : ia, pb = ib < 0 ? 9999 : ib;
     return (pa - pb) || String(a.did).localeCompare(String(b.did));
   });
 }
@@ -424,8 +434,9 @@ function controlCard(d) {
   const tools = editMode ? `<div class="cfg-tools">
     <button onclick="openFieldPicker('${d.did}')">⚙ 选择控制字段</button>
     <span style="color:#9ca3af">${fieldsCfg && fieldsCfg.length ? fieldsCfg.length + ' 个字段' : '当前为默认通断'}</span>
+    <span class="handle" title="拖动卡片排序">☰</span>
   </div>${fieldPicker === d.did ? fieldPickerHtml(d) : ''}` : '';
-  return `<div class="ctrl-card" data-did="${d.did}">
+  return `<div class="ctrl-card" data-did="${d.did}" ${editMode ? 'draggable="true"' : ''}>
     <div class="ctrl-name">${esc(d.name)}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
     ${body}${tools}
   </div>`;
@@ -482,7 +493,7 @@ function renderAll() {
 
   // 设备控制分组：已加入 control_dids 且有可写属性的设备（复制显示，不移出原房间）
   const controlDids = config.control_dids || [];
-  const controlled = sortByOrder(shown.filter(d => controlDids.includes(d.did)
+  const controlled = sortByControlOrder(shown.filter(d => controlDids.includes(d.did)
     && ((config.control_fields || {})[d.did] || (d.controls || []).length || (d.writable || []).length)));
   if (controlled.length) {
     const ccols = parseInt(config.control_columns || 0, 10) || 0;
@@ -524,7 +535,7 @@ function renderAll() {
   }).join('');
   $('groups').innerHTML = html;
   bindCollapse();
-  if (editMode) enableCardDrag();
+  if (editMode) { enableCardDrag(); enableControlDrag(); }
   if (fieldEditing) {
     const editList = document.querySelector('.props.field-edit');
     if (editList) enableFieldDrag(editList);
@@ -806,6 +817,25 @@ function enableCardDrag() {
   });
 }
 
+// 设备控制分组卡片拖拽排序：独立写入 control_order，不影响 device_order
+function enableControlDrag() {
+  document.querySelectorAll('.ctrl-card[draggable="true"]').forEach(card => {
+    card.ondragstart = e => { dragSrc = card; card.classList.add('dragging-card'); e.dataTransfer.effectAllowed = 'move'; };
+    card.ondragover = e => e.preventDefault();
+    card.ondrop = e => {
+      e.preventDefault();
+      if (dragSrc && dragSrc !== card && dragSrc.parentNode === card.parentNode) {
+        const rect = card.getBoundingClientRect();
+        card.parentNode.insertBefore(dragSrc, e.clientY > rect.top + rect.height / 2 ? card.nextSibling : card);
+        const dids = Array.from(card.parentNode.querySelectorAll('.ctrl-card')).map(el => el.dataset.did);
+        config.control_order = [...new Set(dids)];
+        saveConfig();
+      }
+    };
+    card.ondragend = () => { card.classList.remove('dragging-card'); dragSrc = null; };
+  });
+}
+
 function enableFieldDrag(container) {
   container.querySelectorAll('.drag-item').forEach(el => {
     el.ondragstart = e => { dragSrc = el; e.dataTransfer.effectAllowed = 'move'; };
@@ -900,7 +930,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {} };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {}, control_order: [] };
   showLogin();
 }
 
