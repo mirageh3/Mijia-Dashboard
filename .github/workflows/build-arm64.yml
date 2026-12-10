@@ -4,9 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - docker/v2.0.0
-    paths:
-      - .github/workflows/build-arm64.yml
+      - docker
 
 jobs:
   build-arm64:
