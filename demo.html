@@ -78,6 +78,11 @@
   .lamp.on { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
   .lamp:disabled { opacity: .55; cursor: wait; }
   .lamp:hover:not(:disabled) { border-color: var(--brand); }
+  .lamp-label { display: inline-block; max-width: 60px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; cursor: pointer; border-bottom: 1px dashed transparent; }
+  .lamp-label:hover { border-bottom-color: var(--brand); color: var(--brand); }
+  .lamp-rename { width: 76px; font-size: 11px; padding: 2px 4px; border: 1px solid var(--brand);
+    border-radius: 5px; text-align: center; }
   .ctrl-na { font-size: 12px; color: #9ca3af; }
 
   .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
@@ -156,11 +161,16 @@
   var DASH = {"logged_in": true, "updated_at": "18:32:05", "refresh_seconds": 15, "error": null, "devices": [{"did": "100001", "name": "客厅主灯", "model": "yeelink.light.lamp4", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "controls": [], "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "亮度", "key": "亮度", "value": "72", "raw": 72, "kind": "number", "code": 0}, {"name": "色温", "key": "色温", "value": "4000", "raw": 4000, "kind": "number", "code": 0}, {"name": "当前功率", "key": "当前功率", "value": "8.4", "raw": 8.4, "kind": "number", "code": 0}]}, {"did": "100002", "name": "温湿度计", "model": "lumi.sensor.ht", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "controls": [], "props": [{"name": "温度", "key": "温度", "value": "26.4", "raw": 26.4, "kind": "number", "code": 0}, {"name": "相对湿度", "key": "相对湿度", "value": "58", "raw": 58, "kind": "number", "code": 0}, {"name": "大气压", "key": "大气压", "value": "100.9", "raw": 100.9, "kind": "number", "code": 0}, {"name": "工作模式", "key": "工作模式", "value": "自动", "raw": 0, "kind": "enum", "code": 0}]}, {"did": "100003", "name": "客厅空调", "model": "xiaomi.aircondition.mc1", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "controls": [], "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "设定温度", "key": "设定温度", "value": "26", "raw": 26, "kind": "number", "code": 0}, {"name": "工作模式", "key": "工作模式", "value": "制冷", "raw": 2, "kind": "enum", "code": 0}, {"name": "风速", "key": "风速", "value": "自动", "raw": 0, "kind": "enum", "code": 0}, {"name": "当前温度", "key": "当前温度", "value": "27.1", "raw": 27.1, "kind": "number", "code": 0}, {"name": "电辅热", "key": "电辅热", "value": "关", "raw": false, "kind": "switch", "code": 0}]}, {"did": "100004", "name": "床头灯", "model": "yeelink.light.lamp3", "home_id": "2", "home_name": "卧室", "room_id": "201", "room_name": "主卧", "online": true, "error": null, "controls": [], "props": [{"name": "开关状态", "key": "开关状态", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "亮度", "key": "亮度", "value": "35", "raw": 35, "kind": "number", "code": 0}, {"name": "色温", "key": "色温", "value": "3000", "raw": 3000, "kind": "number", "code": 0}]}, {"did": "100005", "name": "智能插座", "model": "lumi.plug.mmeu01", "home_id": "2", "home_name": "卧室", "room_id": "201", "room_name": "主卧", "online": true, "error": null, "controls": [], "props": [{"name": "开关状态", "key": "开关状态", "value": "关", "raw": false, "kind": "switch", "code": 0}, {"name": "实时功率", "key": "实时功率", "value": "0.0", "raw": 0.0, "kind": "number", "code": 0}, {"name": "累计用电", "key": "累计用电", "value": "12.6", "raw": 12.6, "kind": "number", "code": 0}]}, {"did": "100006", "name": "窗帘电机", "model": "lumi.curtain.hagl08", "home_id": "3", "home_name": "阳台", "room_id": "301", "room_name": "阳台", "online": false, "error": "DeviceGetError: 设备无响应 (-4001)", "controls": [], "props": [{"name": "开关状态", "key": "开关状态", "value": "读取失败", "raw": null, "kind": "none", "code": -4001}, {"name": "当前位置", "key": "当前位置", "value": "读取失败", "raw": null, "kind": "none", "code": -4001}]}, {"did": "100007", "name": "入户无线开关三键", "model": "lumi.switch.acn040", "home_id": "1", "home_name": "客厅", "room_id": "101", "room_name": "客厅", "online": true, "error": null, "controls": [{"name": "Switch Status / 左键", "key": "on-2", "siid": 2, "piid": 1, "on": false, "code": 0}, {"name": "Switch Status / 中键", "key": "on-3", "siid": 3, "piid": 1, "on": false, "code": 0}, {"name": "Switch Status / 右键", "key": "on-4", "siid": 4, "piid": 1, "on": true, "code": 0}], "props": [{"name": "Switch Status / 左键", "key": "Switch Status / 左键", "value": "关", "raw": false, "kind": "switch", "code": 0}, {"name": "Switch Status / 中键", "key": "Switch Status / 中键", "value": "关", "raw": false, "kind": "switch", "code": 0}, {"name": "Switch Status / 右键", "key": "Switch Status / 右键", "value": "开", "raw": true, "kind": "switch", "code": 0}, {"name": "断电记忆功能", "key": "断电记忆功能", "value": "Enable", "raw": 1, "kind": "enum", "code": 0}]}, {"did": "100008", "name": "入户无线开关双键", "model": "lumi.switch.b2nc01", "home_id": "2", "home_name": "卧室", "room_id": "201", "room_name": "主卧", "online": true, "error": null, "controls": [{"name": "Switch Status / 左键", "key": "on-2", "siid": 2, "piid": 1, "on": false, "code": 0}, {"name": "Switch Status / 右键", "key": "on-3", "siid": 3, "piid": 1, "on": true, "code": 0}], "props": [{"name": "Switch Status / 左键", "key": "Switch Status / 左键", "value": "关", "raw": false, "kind": "switch", "code": 0}, {"name": "Switch Status / 右键", "key": "Switch Status / 右键", "value": "开", "raw": true, "kind": "switch", "code": 0}]}]};
   var NOT_LOGIN = {"logged_in": false, "devices": [], "updated_at": null, "error": null, "refresh_seconds": 15};
   var QR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQAAAACFI5MzAAABFUlEQVR4nNWYO5bDMAwDB3m+/5VnC1JOmi2iFBZV+CM0wCNBwYb3EhT77cV/62QkxT8Se6N3nue2g1xLQT42Ax7A7SdEAkmc3W8LCRrqchq3b5Cr7VL+MaXqDG47yFoCogyfbxe8JRAg1rB7ntuWHiEEMBgpUU6d1wvR1ClUwzsncfsKCRGpQZ3Veh7BbQuJ1WBAFSZC4gncvkeWY+5bykRz/ROw806ZiMBc/yAh5g5w4mD/BFPZDbrrOiE8z21PDz3X4n304NjztLinZZzF7af8VlrqExWP4LZZn/u2Oq6iz/Pc9urTyboelfqJ4NDz9I1oFaZn3tD6XOvB+lbowDB2Xr9AW0LZJwTH5re1LPe4rMRQPX87HYBmbjYIKgAAAABJRU5ErkJggg==';
+  var CFG = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: ['100007','100008'], control_columns: 0, control_names: {}};
   window.fetch = function (path, options) {
     var p = String(path).split('?')[0];
     var data;
     if (p === '/api/status') data = isLogin ? NOT_LOGIN : DASH;
-    else if (p === '/api/config') data = {visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: ['100007','100008'], control_columns: 0};
+    else if (p === '/api/config') {
+      var m = options && options.method;
+      if (m === 'POST') { try { CFG = JSON.parse(options.body); } catch (e) {} data = {status:'ok', config:CFG}; }
+      else data = CFG;
+    }
     else if (p === '/api/control') {
       try {
         var b = JSON.parse((options && options.body) || '{}');
@@ -193,7 +203,7 @@ let fieldEditing = null;
 let dragSrc = null;
 let config = {
   visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
-  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0
+  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 // 灯泡图标：亮=点亮灯（橙黄发光），灭=关闭灯（灰）
@@ -307,6 +317,14 @@ function shortControlName(name) {
   return tail.length <= 12 ? tail : tail.slice(0, 12);
 }
 
+// 按键显示名：优先取自定义名（空则回退到规格默认名），并做 HTML 转义
+function controlLabel(did, c) {
+  const key = did + '|' + c.siid + '|' + c.piid;
+  const custom = (config.control_names || {})[key];
+  const raw = (custom && String(custom).trim()) ? String(custom).trim() : shortControlName(c.name);
+  return String(raw).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
 function controlCard(d) {
   const ctrls = d.controls || [];
   const offline = d.online === false;
@@ -316,9 +334,11 @@ function controlCard(d) {
     const cls = unknown ? 'off' : (on ? 'on' : 'off');
     const svg = on && !unknown ? BULB_ON : BULB_OFF;
     const title = `${d.name} · ${c.name}（${unknown ? '状态未知' : (on ? '开，点击关闭' : '关，点击开启')}）`;
+    const label = controlLabel(d.did, c);
     return `<button class="lamp ${cls}" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
       data-idx="${idx}" onclick="toggleSwitch(this)" ${offline || unknown ? 'disabled' : ''} title="${title}">
-      ${svg}<span>${shortControlName(c.name)}</span></button>`;
+      ${svg}<span class="lamp-label" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
+        onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span></button>`;
   }).join('');
   return `<div class="ctrl-card" data-did="${d.did}">
     <div class="ctrl-name">${d.name}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
@@ -461,17 +481,27 @@ async function setControlCols(n) {
   renderAll();
 }
 
+// 重建灯泡按钮内容（保留当前自定义名）
+function setLampHtml(btn, on) {
+  const { did, siid, piid } = btn.dataset;
+  const dev = (window._devices || []).find(d => String(d.did) === String(did));
+  const ctrl = dev && (dev.controls || []).find(c => String(c.siid) === String(siid) && String(c.piid) === String(piid));
+  const label = ctrl ? controlLabel(did, ctrl) : (btn.querySelector('.lamp-label') ? btn.querySelector('.lamp-label').textContent : '');
+  btn.innerHTML = (on ? BULB_ON : BULB_OFF)
+    + `<span class="lamp-label" data-did="${did}" data-siid="${siid}" data-piid="${piid}"
+        onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span>`;
+}
+
 // 点击灯泡切换通断：乐观更新 UI，失败回滚，成功后触发后台刷新回读一致状态
 async function toggleSwitch(btn) {
   if (btn.disabled) return;
   const { did, siid, piid } = btn.dataset;
-  const label = btn.querySelector('span') ? btn.querySelector('span').textContent : '';
   const wasOn = btn.classList.contains('on');
   const target = !wasOn;
   // 乐观更新
   btn.classList.toggle('on', target);
   btn.classList.toggle('off', !target);
-  btn.innerHTML = (target ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+  setLampHtml(btn, target);
   btn.disabled = true;
   try {
     const r = await api('/api/control', {
@@ -485,12 +515,47 @@ async function toggleSwitch(btn) {
     // 失败回滚到原状态
     btn.classList.toggle('on', wasOn);
     btn.classList.toggle('off', !wasOn);
-    btn.innerHTML = (wasOn ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+    setLampHtml(btn, wasOn);
     showNotice('控制失败：' + e.message);
     setTimeout(() => showNotice(''), 4000);
   } finally {
     btn.disabled = false;
   }
+}
+
+// 就地修改按键名称：点击名称进入输入框，回车保存、Esc 取消、失焦保存；留空恢复默认名
+function renameControl(evt, span) {
+  evt.stopPropagation();          // 不触发灯泡的 toggleSwitch
+  evt.preventDefault();
+  if (span.querySelector('input')) return;
+  const { did, siid, piid } = span.dataset;
+  const key = did + '|' + siid + '|' + piid;
+  const oldText = span.textContent;
+  const input = document.createElement('input');
+  input.className = 'lamp-rename';
+  input.maxLength = 24;
+  input.value = oldText;
+  span.textContent = '';
+  span.appendChild(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const val = input.value.trim();
+    config.control_names = config.control_names || {};
+    if (save && val) config.control_names[key] = val;
+    else delete config.control_names[key];   // 留空或取消 -> 恢复默认名
+    try { await saveConfig(); } catch (e) { showNotice('保存名称失败：' + e.message); }
+    renderAll();
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') { e.stopPropagation(); finish(true); }
+    else if (e.key === 'Escape') { e.stopPropagation(); finish(false); }
+  };
+  input.onblur = () => finish(true);
+  input.onclick = e => e.stopPropagation();
 }
 
 async function setCardSize(did, size) {
@@ -645,7 +710,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0 };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {} };
   showLogin();
 }
 

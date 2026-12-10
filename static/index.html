@@ -78,6 +78,11 @@
   .lamp.on { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
   .lamp:disabled { opacity: .55; cursor: wait; }
   .lamp:hover:not(:disabled) { border-color: var(--brand); }
+  .lamp-label { display: inline-block; max-width: 60px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; cursor: pointer; border-bottom: 1px dashed transparent; }
+  .lamp-label:hover { border-bottom-color: var(--brand); color: var(--brand); }
+  .lamp-rename { width: 76px; font-size: 11px; padding: 2px 4px; border: 1px solid var(--brand);
+    border-radius: 5px; text-align: center; }
   .ctrl-na { font-size: 12px; color: #9ca3af; }
 
   .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
@@ -161,7 +166,7 @@ let fieldEditing = null;
 let dragSrc = null;
 let config = {
   visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
-  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0
+  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 // 灯泡图标：亮=点亮灯（橙黄发光），灭=关闭灯（灰）
@@ -275,6 +280,14 @@ function shortControlName(name) {
   return tail.length <= 12 ? tail : tail.slice(0, 12);
 }
 
+// 按键显示名：优先取自定义名（空则回退到规格默认名），并做 HTML 转义
+function controlLabel(did, c) {
+  const key = did + '|' + c.siid + '|' + c.piid;
+  const custom = (config.control_names || {})[key];
+  const raw = (custom && String(custom).trim()) ? String(custom).trim() : shortControlName(c.name);
+  return String(raw).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
 function controlCard(d) {
   const ctrls = d.controls || [];
   const offline = d.online === false;
@@ -284,9 +297,11 @@ function controlCard(d) {
     const cls = unknown ? 'off' : (on ? 'on' : 'off');
     const svg = on && !unknown ? BULB_ON : BULB_OFF;
     const title = `${d.name} · ${c.name}（${unknown ? '状态未知' : (on ? '开，点击关闭' : '关，点击开启')}）`;
+    const label = controlLabel(d.did, c);
     return `<button class="lamp ${cls}" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
       data-idx="${idx}" onclick="toggleSwitch(this)" ${offline || unknown ? 'disabled' : ''} title="${title}">
-      ${svg}<span>${shortControlName(c.name)}</span></button>`;
+      ${svg}<span class="lamp-label" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
+        onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span></button>`;
   }).join('');
   return `<div class="ctrl-card" data-did="${d.did}">
     <div class="ctrl-name">${d.name}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
@@ -429,17 +444,27 @@ async function setControlCols(n) {
   renderAll();
 }
 
+// 重建灯泡按钮内容（保留当前自定义名）
+function setLampHtml(btn, on) {
+  const { did, siid, piid } = btn.dataset;
+  const dev = (window._devices || []).find(d => String(d.did) === String(did));
+  const ctrl = dev && (dev.controls || []).find(c => String(c.siid) === String(siid) && String(c.piid) === String(piid));
+  const label = ctrl ? controlLabel(did, ctrl) : (btn.querySelector('.lamp-label') ? btn.querySelector('.lamp-label').textContent : '');
+  btn.innerHTML = (on ? BULB_ON : BULB_OFF)
+    + `<span class="lamp-label" data-did="${did}" data-siid="${siid}" data-piid="${piid}"
+        onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span>`;
+}
+
 // 点击灯泡切换通断：乐观更新 UI，失败回滚，成功后触发后台刷新回读一致状态
 async function toggleSwitch(btn) {
   if (btn.disabled) return;
   const { did, siid, piid } = btn.dataset;
-  const label = btn.querySelector('span') ? btn.querySelector('span').textContent : '';
   const wasOn = btn.classList.contains('on');
   const target = !wasOn;
   // 乐观更新
   btn.classList.toggle('on', target);
   btn.classList.toggle('off', !target);
-  btn.innerHTML = (target ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+  setLampHtml(btn, target);
   btn.disabled = true;
   try {
     const r = await api('/api/control', {
@@ -453,12 +478,47 @@ async function toggleSwitch(btn) {
     // 失败回滚到原状态
     btn.classList.toggle('on', wasOn);
     btn.classList.toggle('off', !wasOn);
-    btn.innerHTML = (wasOn ? BULB_ON : BULB_OFF) + `<span>${label}</span>`;
+    setLampHtml(btn, wasOn);
     showNotice('控制失败：' + e.message);
     setTimeout(() => showNotice(''), 4000);
   } finally {
     btn.disabled = false;
   }
+}
+
+// 就地修改按键名称：点击名称进入输入框，回车保存、Esc 取消、失焦保存；留空恢复默认名
+function renameControl(evt, span) {
+  evt.stopPropagation();          // 不触发灯泡的 toggleSwitch
+  evt.preventDefault();
+  if (span.querySelector('input')) return;
+  const { did, siid, piid } = span.dataset;
+  const key = did + '|' + siid + '|' + piid;
+  const oldText = span.textContent;
+  const input = document.createElement('input');
+  input.className = 'lamp-rename';
+  input.maxLength = 24;
+  input.value = oldText;
+  span.textContent = '';
+  span.appendChild(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const val = input.value.trim();
+    config.control_names = config.control_names || {};
+    if (save && val) config.control_names[key] = val;
+    else delete config.control_names[key];   // 留空或取消 -> 恢复默认名
+    try { await saveConfig(); } catch (e) { showNotice('保存名称失败：' + e.message); }
+    renderAll();
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') { e.stopPropagation(); finish(true); }
+    else if (e.key === 'Escape') { e.stopPropagation(); finish(false); }
+  };
+  input.onblur = () => finish(true);
+  input.onclick = e => e.stopPropagation();
 }
 
 async function setCardSize(did, size) {
@@ -613,7 +673,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0 };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {} };
   showLogin();
 }
 

@@ -70,6 +70,7 @@ DEFAULT_CONFIG = {
     "room_columns": {},
     "control_dids": [],        # 加入"设备控制"分组的设备
     "control_columns": 0,      # 设备控制分组每行卡片数，0=自动
+    "control_names": {},       # 按键自定义名称：{"did|siid|piid": "名称"}
 }
 
 
