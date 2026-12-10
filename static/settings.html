@@ -85,7 +85,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const SECTIONS = ['index', 'devices', 'pinned', 'size', 'order', 'fields', 'control'];
-let config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {} };
+let config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {} };
 let devices = [];
 let dragSrc = null;
 let draftPropOrder = {};
@@ -205,8 +205,8 @@ function initSection(section) {
     $('modelSelect').innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
     renderModelFields();
   } else if (section === 'control') {
-    // 仅列出具有可写 bool 通断属性的设备（如墙壁开关）
-    checkboxHtml('controlList', config.control_dids || [], d => (d.controls || []).length > 0);
+    // 列出所有具有可写属性的设备（bool/枚举/数值），字段在首页控制卡片上单独选
+    checkboxHtml('controlList', config.control_dids || [], d => (d.writable || d.controls || []).length > 0);
     const cc = parseInt(config.control_columns || 0, 10) || 0;
     $('controlCols').value = String(cc);
   }

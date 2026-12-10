@@ -85,6 +85,44 @@
     border-radius: 5px; text-align: center; }
   .ctrl-na { font-size: 12px; color: #9ca3af; }
 
+  /* 方案B：自定义控制字段（枚举分段 / 数值滑块 / bool灯），宽度自适应卡片 */
+  .cfg-fields { display: flex; flex-direction: column; gap: 13px; }
+  .cfg-field { min-width: 0; }
+  .cfg-label { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .cfg-label .cfg-name { color: var(--ink); font-weight: 600; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-bottom: 1px dashed transparent; }
+  .cfg-label .cfg-name:hover { border-bottom-color: var(--brand); color: var(--brand); }
+  .cfg-label .cfg-val { color: var(--blue); font-weight: 600; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .cfg-rename { font-size: 12px; padding: 2px 6px; border: 1px solid var(--brand);
+    border-radius: 5px; min-width: 0; width: 100%; }
+  /* 枚举：auto-fit 按卡片宽度自动换行，按钮均分且可省略号 */
+  .cfg-enum { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 5px;
+    background: #f1f5f9; padding: 5px; border-radius: 9px; }
+  .cfg-enum button { min-width: 0; font-size: 12px; padding: 8px 3px; border: 1px solid transparent;
+    background: transparent; border-radius: 7px; cursor: pointer; color: var(--muted); transition: .15s;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cfg-enum button:hover:not(:disabled) { color: var(--brand); }
+  .cfg-enum button.active { background: #fff; color: var(--brand); font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0,0,0,.1); border-color: var(--line); }
+  .cfg-enum button:disabled { opacity: .55; cursor: wait; }
+  /* 数值：滑块自适应伸缩 + 当前值徽标 */
+  .cfg-num { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .cfg-num input[type=range] { flex: 1; min-width: 0; accent-color: var(--brand); height: 6px; cursor: pointer; }
+  .cfg-num .cfg-val { min-width: 52px; text-align: center; background: #eff6ff; color: var(--blue);
+    border-radius: 7px; padding: 4px 6px; }
+  /* 字段编辑工具条 */
+  .cfg-tools { display: flex; align-items: center; gap: 6px; margin-top: 11px; padding-top: 9px;
+    border-top: 1px dashed var(--line); flex-wrap: wrap; }
+  .cfg-tools button { font-size: 11px; padding: 4px 8px; }
+  .cfg-pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: #fafafa;
+    margin-top: 8px; max-height: 190px; overflow: auto; }
+  .cfg-pick label { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 4px;
+    cursor: pointer; border-radius: 5px; }
+  .cfg-pick label:hover { background: #fff; }
+  .cfg-pick input { accent-color: var(--brand); }
+  .cfg-pick em { margin-left: auto; font-size: 10px; color: #9ca3af; font-style: normal; }
+
   .dev { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
     box-shadow: 0 2px 8px rgba(0,0,0,.03); }
   .dev.size-large { grid-column: span 2; border-left: 3px solid var(--brand); }
@@ -166,7 +204,7 @@ let fieldEditing = null;
 let dragSrc = null;
 let config = {
   visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {},
-  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}
+  pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {}
 };
 const SIZE_LIMIT = { small: 3, medium: 5, large: 12 };
 // 灯泡图标：亮=点亮灯（橙黄发光），灭=关闭灯（灰）
@@ -239,7 +277,7 @@ function propRows(props, full, did, limit) {
 function cardTools(d) {
   const pinned = (config.pinned_dids || []).includes(d.did);
   const controlled = (config.control_dids || []).includes(d.did);
-  const canControl = (d.controls || []).length > 0;
+  const canControl = (d.writable || d.controls || []).length > 0;
   const size = (config.card_sizes || {})[d.did] || 'medium';
   const editing = fieldEditing === d.did;
   return `<div class="card-tools">
@@ -288,24 +326,125 @@ function controlLabel(did, c) {
   return String(raw).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 }
 
+// HTML 转义
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+// 从 writable 里按 siid/piid 找属性元数据
+function findWritable(d, siid, piid) {
+  return (d.writable || []).find(w => String(w.siid) === String(siid) && String(w.piid) === String(piid));
+}
+
+// 字段显示名：control_names 自定义优先，回退属性默认名（去掉 " / " 前缀）
+function fieldLabel(did, w) {
+  const key = did + '|' + w.siid + '|' + w.piid;
+  const custom = (config.control_names || {})[key];
+  const base = shortControlName(w.name);
+  return esc((custom && String(custom).trim()) ? custom.trim() : base);
+}
+
+// 渲染单个控制字段控件（bool 灯 / 枚举分段 / 数值滑块）
+function cfgFieldHtml(d, w, offline) {
+  const did = d.did, siid = w.siid, piid = w.piid;
+  const label = fieldLabel(did, w);
+  const labelSpan = `<span class="cfg-name" data-did="${did}" data-siid="${siid}" data-piid="${piid}"
+      onclick="renameControl(event,this)" title="点击修改字段名称">${label}</span>`;
+  const head = `<div class="cfg-label">${labelSpan}<span class="cfg-val" id="cv_${did}_${siid}_${piid}">${esc(
+    w.code === 0 ? (w.type === 'bool' ? (w.value ? '开' : '关') : formatRaw(w.value, w)) : '未知')}</span></div>`;
+  const disabled = offline || w.code !== 0 ? 'disabled' : '';
+
+  if (w.type === 'bool') {
+    const on = w.code === 0 && w.value === true;
+    return `<div class="cfg-field">${head}
+      <div class="lamps"><button class="lamp ${on ? 'on' : 'off'}" data-did="${did}" data-siid="${siid}" data-piid="${piid}"
+        onclick="toggleSwitch(this)" ${disabled} title="点击切换通断">${on ? BULB_ON : BULB_OFF}</button></div>
+    </div>`;
+  }
+  const vl = w.value_list || [];
+  if (vl.length) {
+    // 枚举：分段按钮（方案B），自适应换行
+    const btns = vl.map(it => {
+      const active = w.code === 0 && it.value === w.value;
+      const txt = esc(it.desc_zh_cn || it.description || it.value);
+      return `<button data-did="${did}" data-siid="${siid}" data-piid="${piid}" data-value="${esc(it.value)}"
+        data-txt="${txt}" class="${active ? 'active' : ''}" onclick="setControlValue(this)" ${disabled}
+        title="${txt}">${txt}</button>`;
+    }).join('');
+    return `<div class="cfg-field">${head}<div class="cfg-enum">${btns}</div></div>`;
+  }
+  if (['int','uint','float'].includes(w.type)) {
+    // 数值：滑块 + 当前值
+    const rng = w.range || [0, 100, 1];
+    let lo = rng[0], hi = rng.length > 1 ? rng[1] : (w.type === 'float' ? (lo + 1) : 100);
+    let step = rng.length > 2 ? rng[2] : 1;
+    const cur = w.code === 0 && typeof w.value === 'number' ? w.value : lo;
+    const unit = '';
+    return `<div class="cfg-field">${head}<div class="cfg-num">
+      <input type="range" min="${lo}" max="${hi}" step="${step}" value="${cur}"
+        data-did="${did}" data-siid="${siid}" data-piid="${piid}"
+        oninput="onSliderInput(this)" onchange="setControlValue(this)" ${disabled}>
+    </div></div>`;
+  }
+  // string 等：只读展示当前值（不提供输入，避免任意字符串写入）
+  return `<div class="cfg-field">${head}<div class="ctrl-na">当前值：${esc(w.value)}</div></div>`;
+}
+
+// 原始值格式化（用于字段当前值回显）
+function formatRaw(v, w) {
+  if (v == null) return '—';
+  const vl = w.value_list || [];
+  const hit = vl.find(it => it.value === v);
+  if (hit) return hit.desc_zh_cn || hit.description || v;
+  return String(v);
+}
+
 function controlCard(d) {
-  const ctrls = d.controls || [];
   const offline = d.online === false;
-  const lamps = ctrls.map((c, idx) => {
-    const on = c.on === true;
-    const unknown = c.on === null || c.code !== 0;
-    const cls = unknown ? 'off' : (on ? 'on' : 'off');
-    const svg = on && !unknown ? BULB_ON : BULB_OFF;
-    const title = `${d.name} · ${c.name}（${unknown ? '状态未知' : (on ? '开，点击关闭' : '关，点击开启')}）`;
-    const label = controlLabel(d.did, c);
-    return `<button class="lamp ${cls}" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
-      data-idx="${idx}" onclick="toggleSwitch(this)" ${offline || unknown ? 'disabled' : ''} title="${title}">
-      ${svg}<span class="lamp-label" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
-        onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span></button>`;
-  }).join('');
+  const fieldsCfg = (config.control_fields || {})[d.did];
+  let body;
+  if (fieldsCfg && fieldsCfg.length) {
+    // 新方案：按自定义字段渲染
+    const fields = fieldsCfg.map(f => findWritable(d, f.siid, f.piid)).filter(Boolean);
+    body = `<div class="cfg-fields">${fields.map(w => cfgFieldHtml(d, w, offline)).join('')
+      || '<span class="ctrl-na">所选字段暂无可写属性，请在编辑布局中重新选择</span>'}</div>`;
+  } else {
+    // 回退：旧 bool 灯卡片（v2.0.0 行为）
+    const lamps = (d.controls || []).map((c, idx) => {
+      const on = c.on === true;
+      const unknown = c.on === null || c.code !== 0;
+      const cls = unknown ? 'off' : (on ? 'on' : 'off');
+      const svg = on && !unknown ? BULB_ON : BULB_OFF;
+      const label = controlLabel(d.did, c);
+      return `<button class="lamp ${cls}" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
+        data-idx="${idx}" onclick="toggleSwitch(this)" ${offline || unknown ? 'disabled' : ''}>
+        ${svg}<span class="lamp-label" data-did="${d.did}" data-siid="${c.siid}" data-piid="${c.piid}"
+          onclick="renameControl(event,this)" title="点击修改按键名称">${label}</span></button>`;
+    }).join('');
+    body = `<div class="lamps">${lamps || '<span class="ctrl-na">无可控制按键</span>'}</div>`;
+  }
+  const tools = editMode ? `<div class="cfg-tools">
+    <button onclick="openFieldPicker('${d.did}')">⚙ 选择控制字段</button>
+    <span style="color:#9ca3af">${fieldsCfg && fieldsCfg.length ? fieldsCfg.length + ' 个字段' : '当前为默认通断'}</span>
+  </div>${fieldPicker === d.did ? fieldPickerHtml(d) : ''}` : '';
   return `<div class="ctrl-card" data-did="${d.did}">
-    <div class="ctrl-name">${d.name}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
-    <div class="lamps">${lamps || '<span class="ctrl-na">无可控制按键</span>'}</div>
+    <div class="ctrl-name">${esc(d.name)}${offline ? ' <span class="badge off">离线</span>' : ''}</div>
+    ${body}${tools}
+  </div>`;
+}
+
+// 字段选择面板（编辑布局时出现，勾选该设备要加入控制卡片的字段）
+function fieldPickerHtml(d) {
+  const chosen = (config.control_fields || {})[d.did] || [];
+  const chosenKeys = chosen.map(f => f.siid + '|' + f.piid);
+  const items = (d.writable || []).map(w => {
+    const k = w.siid + '|' + w.piid;
+    const typeTxt = w.value_list ? '枚举' : ({bool:'开关',int:'整数',uint:'整数',float:'数值',string:'文本'}[w.type] || w.type);
+    return `<label><input type="checkbox" value="${k}" ${chosenKeys.includes(k) ? 'checked' : ''}>
+      <span>${esc(shortControlName(w.name))}</span><em>${typeTxt}</em></label>`;
+  }).join('');
+  return `<div class="cfg-pick" data-did="${d.did}">
+    ${items || '<span class="ctrl-na">该设备无可写属性</span>'}
+    <div class="cfg-tools"><button class="primary" onclick="saveFieldPicker('${d.did}')">保存字段</button>
+    <button onclick="closeFieldPicker()">取消</button></div>
   </div>`;
 }
 
@@ -341,9 +480,10 @@ function renderAll() {
     </details>`;
   }
 
-  // 设备控制分组：对已加入 control_dids 且含可控属性的设备，渲染简洁灯卡片（复制显示，不移出原房间）
+  // 设备控制分组：已加入 control_dids 且有可写属性的设备（复制显示，不移出原房间）
   const controlDids = config.control_dids || [];
-  const controlled = sortByOrder(shown.filter(d => controlDids.includes(d.did) && (d.controls || []).length));
+  const controlled = sortByOrder(shown.filter(d => controlDids.includes(d.did)
+    && ((config.control_fields || {})[d.did] || (d.controls || []).length || (d.writable || []).length)));
   if (controlled.length) {
     const ccols = parseInt(config.control_columns || 0, 10) || 0;
     const ccTool = editMode ? `<div class="pin-settings">设备控制区每排显示
@@ -442,6 +582,93 @@ async function setControlCols(n) {
   config.control_columns = parseInt(n, 10) || 0;
   await saveConfig();
   renderAll();
+}
+
+// ===== 方案B：字段选择 + 多类型写入 =====
+let fieldPicker = null;   // 当前正在编辑字段的设备 did
+
+function openFieldPicker(did) {
+  fieldPicker = (fieldPicker === did) ? null : did;
+  renderAll();
+  const card = document.querySelector(`.ctrl-card[data-did="${did}"]`);
+  if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function closeFieldPicker() { fieldPicker = null; renderAll(); }
+
+async function saveFieldPicker(did) {
+  const panel = document.querySelector(`.cfg-pick[data-did="${did}"]`);
+  if (!panel) return;
+  const keys = Array.from(panel.querySelectorAll('input:checked')).map(i => i.value);
+  const d = (window._devices || []).find(x => String(x.did) === String(did));
+  const chosen = [];
+  keys.forEach(k => {
+    const parts = k.split('|');
+    const w = d && findWritable(d, parts[0], parts[1]);
+    if (w) chosen.push({ siid: w.siid, piid: w.piid });
+  });
+  config.control_fields = config.control_fields || {};
+  if (chosen.length) config.control_fields[did] = chosen;
+  else delete config.control_fields[did];
+  fieldPicker = null;
+  await saveConfig();
+  renderAll();
+}
+
+// 滑块拖动时实时更新当前值显示（不下发）
+function onSliderInput(input) {
+  const { did, siid, piid } = input.dataset;
+  const el = document.getElementById(`cv_${did}_${siid}_${piid}`);
+  if (el) el.textContent = input.value;
+}
+
+// 枚举按钮 / 滑块松手：统一下发写入（值类型按属性 type 转换）
+async function setControlValue(el) {
+  if (el.disabled) return;
+  const { did, siid, piid } = el.dataset;
+  const d = (window._devices || []).find(x => String(x.did) === String(did));
+  const w = d && findWritable(d, siid, piid);
+  if (!w) return;
+  let value, display, revert;
+  if (w.value_list && w.value_list.length && el.dataset.value !== undefined) {
+    // 枚举：把 data-value 字符串还原成原始类型
+    const sample = w.value_list[0].value;
+    if (typeof sample === 'number') value = Number(el.dataset.value);
+    else if (typeof sample === 'bool') value = el.dataset.value === 'true';
+    else value = el.dataset.value;
+    display = el.dataset.txt || el.textContent.trim();
+    // 记录旧值用于回滚
+    revert = w.value;
+  } else {
+    // 数值滑块：按 type 转换
+    value = (w.type === 'float') ? parseFloat(el.value) : parseInt(el.value, 10);
+    display = el.value;
+    revert = w.value;
+  }
+  const valEl = document.getElementById(`cv_${did}_${siid}_${piid}`);
+  const prevText = valEl ? valEl.textContent : '';
+  // 乐观更新显示 + 高亮
+  if (valEl) valEl.textContent = display;
+  if (el.classList.contains('cfg-enum') === false && el.parentElement && el.parentElement.classList.contains('cfg-enum')) {
+    el.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+  }
+  el.disabled = true;
+  try {
+    const r = await api('/api/control', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ did, siid: parseInt(siid,10), piid: parseInt(piid,10), value })
+    });
+    if (!r.ok) throw new Error(r.error || ('错误码 ' + r.code));
+    if (w) w.value = value;   // 更新本地缓存，刷新后由真实值覆盖
+    setTimeout(() => refresh(false), 700);
+  } catch (e) {
+    if (valEl) valEl.textContent = prevText;
+    if (w) w.value = revert;
+    showNotice('控制失败：' + e.message);
+    setTimeout(() => showNotice(''), 4000);
+  } finally {
+    el.disabled = false;
+  }
 }
 
 // 重建灯泡按钮内容（保留当前自定义名）
@@ -673,7 +900,7 @@ async function logout() {
   await api('/api/logout', { method: 'POST' });
   expanded.clear();
   collapsed.clear();
-  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {} };
+  config = { visible_dids: null, pinned_dids: [], device_order: [], card_sizes: {}, prop_order: {}, pinned_columns: 0, room_columns: {}, control_dids: [], control_columns: 0, control_names: {}, control_fields: {} };
   showLogin();
 }
 

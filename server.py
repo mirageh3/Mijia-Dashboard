@@ -70,7 +70,8 @@ DEFAULT_CONFIG = {
     "room_columns": {},
     "control_dids": [],        # 加入"设备控制"分组的设备
     "control_columns": 0,      # 设备控制分组每行卡片数，0=自动
-    "control_names": {},       # 按键自定义名称：{"did|siid|piid": "名称"}
+    "control_names": {},       # 按键自定义名称：{"did|siid|piid": "名称"}（旧灯卡片）
+    "control_fields": {},      # 自定义控制字段：{"did": [{"siid":, "piid":, "label": ""}]}
 }
 
 
@@ -151,7 +152,8 @@ def _read_devices(api) -> list:
             "room_id": room_id,
             "room_name": room_name,
             "props": [],
-            "controls": [],   # 可写的通断属性（type=bool 且 rw 含 w），供"设备控制"分组使用
+            "controls": [],   # 可写的通断属性（type=bool 且 rw 含 w），供现有灯卡片使用
+            "writable": [],   # 全部可写属性元数据（bool/int/uint/float/string），供自定义控制字段使用
             "error": None,
             "online": False,
         }
@@ -198,10 +200,13 @@ def _read_devices(api) -> list:
                     "code": code,
                 })
 
-            # 收集可控通断属性：仅 type=bool 且 rw 含 w（各路开关 on）
-            # 配置类属性（night-close-enable / poweroff-memory / disable-btn 等）均为 uint，一律不纳入
+            # 收集全部可写属性（方案B）：type 为 bool/int/uint/float/string 且 rw 含 w
+            # 供"自定义控制字段"使用；其中 bool 仍单独进 controls 以兼容现有灯卡片
             for p in info.get("properties", []):
-                if p.get("type") != "bool" or "w" not in (p.get("rw") or ""):
+                if "w" not in (p.get("rw") or ""):
+                    continue
+                ptype = p.get("type")
+                if ptype not in ("bool", "int", "uint", "float", "string"):
                     continue
                 method = p.get("method") or {}
                 siid, piid = method.get("siid"), method.get("piid")
@@ -210,14 +215,27 @@ def _read_devices(api) -> list:
                 v = vmap.get((did, siid, piid), {})
                 code = v.get("code", -1)
                 raw = v.get("value")
-                item["controls"].append({
+                vl = p.get("value-list") or None
+                item["writable"].append({
                     "name": p.get("description") or p.get("name", ""),
                     "key": p.get("name", ""),
                     "siid": siid,
                     "piid": piid,
-                    "on": (raw is True) if code == 0 else None,  # True=开 False=关 None=未知
+                    "type": ptype,
+                    "range": p.get("range"),            # [min, max, step]
+                    "value_list": vl,                   # 枚举值列表 [{value, description, desc_zh_cn}]
+                    "value": raw if code == 0 else None,
                     "code": code,
                 })
+                if ptype == "bool":
+                    item["controls"].append({
+                        "name": p.get("description") or p.get("name", ""),
+                        "key": p.get("name", ""),
+                        "siid": siid,
+                        "piid": piid,
+                        "on": (raw is True) if code == 0 else None,
+                        "code": code,
+                    })
 
             # 云端缓存值即使设备离线也能读成功，必须用米家设备自带的 isOnline 判断
             online_raw = dev.get("isOnline")
@@ -368,14 +386,83 @@ def api_set_config(body: dict):
     return {"status": "ok", "config": data}
 
 
+def _validate_control_value(prop: dict, value):
+    """按属性 type/range/value-list 校验并规整写入值，返回 (ok, cleaned_value, error)
+
+    复刻 mijiaAPI.devices.mijiaDevice.set 的校验规则。
+    """
+    ptype = prop.get("type")
+    # 枚举（value-list）优先：值必须落在枚举集合内
+    value_list = prop.get("value_list") or []
+
+    if ptype == "bool":
+        if isinstance(value, bool):
+            v = value
+        elif isinstance(value, str):
+            low = value.strip().lower()
+            if low in ("true", "1"):
+                v = True
+            elif low in ("false", "0"):
+                v = False
+            else:
+                return False, None, "无效的布尔值"
+        elif isinstance(value, int) and value in (0, 1):
+            v = bool(value)
+        else:
+            return False, None, "无效的布尔值"
+    elif ptype in ("int", "uint"):
+        if isinstance(value, bool):
+            return False, None, "数值属性不接受布尔值"
+        try:
+            v = int(value)
+        except (TypeError, ValueError):
+            return False, None, "无效的整型值"
+        if ptype == "uint" and v < 0:
+            return False, None, "无符号整数不能为负"
+        rng = prop.get("range")
+        if rng and isinstance(rng, (list, tuple)) and len(rng) >= 2:
+            lo, hi = rng[0], rng[1]
+            if v < lo or v > hi:
+                return False, None, f"超出范围 {lo}~{hi}"
+            step = rng[2] if len(rng) >= 3 else 1
+            if isinstance(step, (int, float)) and step not in (0, 1) and (v - lo) % step != 0:
+                return False, None, f"不在步长 {step} 的合法取值上"
+    elif ptype == "float":
+        if isinstance(value, bool):
+            return False, None, "数值属性不接受布尔值"
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return False, None, "无效的浮点值"
+        rng = prop.get("range")
+        if rng and isinstance(rng, (list, tuple)) and len(rng) >= 2:
+            lo, hi = rng[0], rng[1]
+            if v < lo or v > hi:
+                return False, None, f"超出范围 {lo}~{hi}"
+    elif ptype == "string":
+        if not isinstance(value, str):
+            return False, None, "需要字符串值"
+        v = value
+    else:
+        return False, None, f"不支持的类型 {ptype}"
+
+    if value_list:
+        allowed_values = [it.get("value") for it in value_list]
+        # bool 枚举极少见；数值/字符串按原值比对
+        if v not in allowed_values:
+            return False, None, "不在枚举允许值内"
+    return True, v, None
+
+
 @app.post("/api/control")
 def api_control(body: dict):
-    """开关通断控制：仅允许对已加入控制分组、且声明为可写 bool 的属性下发
+    """通用属性控制：对已加入控制分组的设备，写入其声明为可写的属性。
 
-    安全约束（防止被构造成任意属性写入）：
+    支持 bool / int / uint / float / string，按 type + range + value-list 校验。
+    安全约束：
       1. did 必须在 config.control_dids 白名单内
-      2. (did, siid, piid) 必须命中当前缓存中该设备的 controls 列表
-      3. value 必须为 bool
+      2. (did, siid, piid) 必须命中当前缓存中该设备的 writable 列表
+      3. value 必须通过该属性的类型/范围/枚举校验
     所有写操作（含拒绝）均写日志。
     """
     did = str(body.get("did", ""))
@@ -384,10 +471,9 @@ def api_control(body: dict):
     value = body.get("value")
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # 参数与类型校验
     if not did or isinstance(siid, bool) or isinstance(piid, bool) \
             or not isinstance(siid, int) or not isinstance(piid, int) \
-            or not isinstance(value, bool):
+            or value is None:
         print(f"[控制][拒绝] {ts} 参数不合法 did={did} siid={siid} piid={piid} value={value!r}", flush=True)
         return JSONResponse({"ok": False, "error": "参数不合法：did/siid/piid/value 无效"}, status_code=400)
 
@@ -396,7 +482,6 @@ def api_control(body: dict):
         return JSONResponse({"ok": False, "error": "未登录"}, status_code=401)
 
     with _lock:
-        # 白名单 1：设备必须在控制分组
         try:
             cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
         except Exception:
@@ -406,32 +491,35 @@ def api_control(body: dict):
             print(f"[控制][拒绝] {ts} 设备未加入控制分组 did={did}", flush=True)
             return JSONResponse({"ok": False, "error": "设备未加入设备控制分组"}, status_code=403)
 
-        # 白名单 2：属性必须命中缓存中声明的可控通断属性
         dev = next((d for d in (_cache.get("devices") or []) if str(d.get("did")) == did), None)
         allowed = None
         if dev:
-            allowed = next((c for c in (dev.get("controls") or [])
+            allowed = next((c for c in (dev.get("writable") or [])
                             if c.get("siid") == siid and c.get("piid") == piid), None)
         if not allowed:
-            print(f"[控制][拒绝] {ts} 属性不在可控白名单 did={did} siid={siid} piid={piid}", flush=True)
+            print(f"[控制][拒绝] {ts} 属性不在可写白名单 did={did} siid={siid} piid={piid}", flush=True)
             return JSONResponse({"ok": False, "error": "该属性不允许控制"}, status_code=403)
 
-    # 下发写指令
+    # 按类型/范围/枚举校验值
+    ok_v, cleaned, err = _validate_control_value(allowed, value)
+    if not ok_v:
+        print(f"[控制][拒绝] {ts} 值校验失败 did={did} {allowed.get('name','')} value={value!r} 原因={err}", flush=True)
+        return JSONResponse({"ok": False, "error": f"值不合法：{err}"}, status_code=400)
+
     cname = allowed.get("name", "")
     try:
-        ret = _api.set_devices_prop({"did": did, "siid": siid, "piid": piid, "value": value})
+        ret = _api.set_devices_prop({"did": did, "siid": siid, "piid": piid, "value": cleaned})
         r = ret[0] if isinstance(ret, list) and ret else (ret if isinstance(ret, dict) else {})
         code = r.get("code", -1)
         ok = code in (0, 1)
         print(f"[控制][{'成功' if ok else '失败'}] {ts} did={did} {cname} "
-              f"siid={siid} piid={piid} -> {'开' if value else '关'} code={code}", flush=True)
+              f"type={allowed.get('type')} siid={siid} piid={piid} -> {cleaned!r} code={code}", flush=True)
         if not ok:
             return JSONResponse({"ok": False, "error": f"设备返回错误码 {code}",
                                  "code": code, "raw": r}, status_code=502)
-        # 写成功后清缓存更新时间，触发一次后台刷新，让状态尽快回读一致
         with _lock:
             _cache["updated_at"] = None
-        return {"ok": True, "code": code, "value": value}
+        return {"ok": True, "code": code, "value": cleaned}
     except Exception as exc:
         print(f"[控制][异常] {ts} did={did} {cname} {type(exc).__name__}: {exc}", flush=True)
         return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=500)
