@@ -1,6 +1,7 @@
 # 米家设备状态看板
 
 一个本地运行的网页，扫码授权后实时展示米家设备状态。**只读，不含任何控制指令**。
+如需控制功能，请转到control分支。https://github.com/mirageh3/Mijia-Dashboard/tree/control
 
 ## 运行（依赖全自动安装，无需手动 pip）
 
