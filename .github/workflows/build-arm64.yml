@@ -1,0 +1,38 @@
+name: Build ARM64 Docker Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - docker/v2.0.0
+    paths:
+      - .github/workflows/build-arm64.yml
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出当前分支
+        uses: actions/checkout@v4
+
+      - name: 安装 QEMU（arm64 模拟）
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: 配置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建 arm64 镜像并导出 tar
+        run: |
+          docker build --platform linux/arm64 -t mijia-dashboard:v2.0.0 .
+          docker save -o mijia-dashboard-v2.0.0-arm64.tar mijia-dashboard:v2.0.0
+          ls -lh mijia-dashboard-v2.0.0-arm64.tar
+          docker image inspect mijia-dashboard:v2.0.0 --format 'Architecture={{.Architecture}}'
+
+      - name: 上传镜像包供下载
+        uses: actions/upload-artifact@v4
+        with:
+          name: mijia-dashboard-v2.0.0-arm64
+          path: mijia-dashboard-v2.0.0-arm64.tar
+          retention-days: 30

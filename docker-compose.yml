@@ -1,0 +1,13 @@
+services:
+  mijia-dashboard:
+    build: .
+    image: mijia-dashboard:v2.0.0
+    container_name: mijia-dashboard
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      # 扫码凭证 auth.json 与设备规格缓存放在宿主机，容器重建不丢登录态
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
