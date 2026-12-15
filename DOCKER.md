@@ -1,4 +1,4 @@
-# Docker 版（基于 v1.2.1）
+# Docker 版（基于 v1.2.2）
 
 容器内已安装全部 Python 依赖，无需在宿主机装 Python 或 pip。
 

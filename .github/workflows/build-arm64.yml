@@ -23,14 +23,14 @@ jobs:
 
       - name: 构建 arm64 镜像并导出 tar
         run: |
-          docker build --platform linux/arm64 -t mijia-dashboard:v1.2.1 .
-          docker save -o mijia-dashboard-v1.2.1-arm64.tar mijia-dashboard:v1.2.1
-          ls -lh mijia-dashboard-v1.2.1-arm64.tar
-          docker image inspect mijia-dashboard:v1.2.1 --format 'Architecture={{.Architecture}}'
+          docker build --platform linux/arm64 -t mijia-dashboard:v1.2.2 .
+          docker save -o mijia-dashboard-v1.2.2-arm64.tar mijia-dashboard:v1.2.2
+          ls -lh mijia-dashboard-v1.2.2-arm64.tar
+          docker image inspect mijia-dashboard:v1.2.2 --format 'Architecture={{.Architecture}}'
 
       - name: 上传镜像包供下载
         uses: actions/upload-artifact@v4
         with:
-          name: mijia-dashboard-v1.2.1-arm64
-          path: mijia-dashboard-v1.2.1-arm64.tar
+          name: mijia-dashboard-v1.2.2-arm64
+          path: mijia-dashboard-v1.2.2-arm64.tar
           retention-days: 30

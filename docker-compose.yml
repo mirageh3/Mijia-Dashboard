@@ -1,7 +1,7 @@
 services:
   mijia-dashboard:
     build: .
-    image: mijia-dashboard:v1.2.1
+    image: mijia-dashboard:v1.2.2
     container_name: mijia-dashboard
     restart: unless-stopped
     ports:
