@@ -1,0 +1,11 @@
+data/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+demo.html
+README.md
+DOCKER.md
+start-windows.bat
+一键启动.bat
+start.sh
