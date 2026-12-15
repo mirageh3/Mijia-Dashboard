@@ -53,8 +53,14 @@ _api = mijiaAPI(auth_data_path=str(DATA_DIR))
 _login = {"status": "idle", "qr": None, "message": ""}
 _cache = {"devices": [], "updated_at": None, "error": None, "refreshing": False}
 
-BATCH_SIZE = 20
+# ===== 绿米设备精简读取配置 =====
+BATCH_SIZE = 20           # 非绿米设备：单次 get_devices_prop 属性数（原版行为）
+LUMI_BATCH_SIZE = 3       # 绿米设备：单次请求属性数（缩小包长）
+MAX_PROPS_PER_DEVICE = 3  # 绿米设备每设备最多读取的属性数（bool 通断优先 / rotate 每批数）
 REFRESH_SECONDS = 15
+_rotate_cursor = {}       # rotate 模式：每台设备当前轮换到的属性下标 {did: int}
+_rotate_cursor_mode = None  # 记录上次模式，模式切换时重置游标
+_prop_cache = {}            # rotate 模式：{did: {prop_key: 最近一次读取结果}}，用于累积展示全部字段
 CONFIG_PATH = DATA_DIR / "config.json"
 DEFAULT_CONFIG = {
     "visible_dids": None,
@@ -64,6 +70,7 @@ DEFAULT_CONFIG = {
     "prop_order": {},
     "pinned_columns": 0,
     "room_columns": {},
+    "read_props_mode": "lean",  # lean=精简(每设备3个,bool优先) / rotate=每轮换3个覆盖全部 / full=读全部
 }
 
 
@@ -99,8 +106,58 @@ def _format_value(value, prop: dict):
     return str(value), "text"
 
 
+def _read_props_mode() -> str:
+    """属性读取模式：lean(精简) / full(全部)。读盘获取，改配置后重启服务生效。"""
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+        return cfg.get("read_props_mode", "lean")
+    except Exception:
+        return "lean"
+
+
+def _pick_readable(info: dict, mode: str, model: str = "", did: str = "") -> list:
+    """挑选要读取的属性。
+
+    精简/轮换只针对绿米（model 含 lumi）设备——掉线问题出在 Aqara 网关及其 Zigbee 子设备；
+    其他品牌设备始终读全部可读属性，字段数量不受影响。
+
+    lean  + lumi：bool 通断优先，固定只读前 MAX_PROPS_PER_DEVICE 个（砍掉私有配置类）。
+    rotate+ lumi：bool 通断排在轮换队列前面，每次只取 MAX_PROPS_PER_DEVICE 个，
+                  游标逐轮推进并回绕，多次刷新后覆盖全部属性；单次包始终很小。
+    full  / 非 lumi：读全部可读属性（原版行为）。
+    """
+    readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+    is_lumi = "lumi" in str(model or "").lower()
+    if not is_lumi or mode not in ("lean", "rotate"):
+        return readable
+
+    # bool 通断属性优先，其余属性随后，构成稳定队列
+    bools = [p for p in readable if p.get("type") == "bool"]
+    others = [p for p in readable if p.get("type") != "bool"]
+    queue = bools + others
+
+    if mode == "lean":
+        picked = queue[:MAX_PROPS_PER_DEVICE]
+        order = {id(p): i for i, p in enumerate(readable)}
+        picked.sort(key=lambda p: order.get(id(p), 0))
+        return picked
+
+    # rotate：每轮取连续的 MAX_PROPS_PER_DEVICE 个，游标按取模回绕
+    global _rotate_cursor_mode
+    if not queue:
+        return []
+    if _rotate_cursor_mode != mode:      # 模式切换 -> 重置游标与属性缓存
+        _rotate_cursor.clear()
+        _prop_cache.clear()
+        _rotate_cursor_mode = mode
+    start = int(_rotate_cursor.get(did, 0)) % len(queue)
+    picked = [queue[(start + j) % len(queue)] for j in range(min(MAX_PROPS_PER_DEVICE, len(queue)))]
+    _rotate_cursor[did] = (start + len(picked)) % len(queue)
+    return picked
+
+
 def _read_devices(api) -> list:
-    """读取全部设备的可读属性（只读，绝不调用 set/run_action）"""
+    """读取设备状态（只读，绝不调用 set/run_action）"""
     try:
         homes = api.get_homes_list()
         home_names = {}
@@ -155,7 +212,7 @@ def _read_devices(api) -> list:
 
         try:
             info = get_device_info(spec_type, cache_path=DATA_DIR)
-            readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+            readable = _pick_readable(info, _read_props_mode(), dev.get("model", ""), did)
             selectors = []
             for p in readable:
                 method = p.get("method") or {}
@@ -165,8 +222,10 @@ def _read_devices(api) -> list:
                 selectors.append({"did": did, "siid": siid, "piid": piid})
 
             values = []
-            for i in range(0, len(selectors), BATCH_SIZE):
-                batch = selectors[i:i + BATCH_SIZE]
+            is_lumi = "lumi" in str(dev.get("model", "")).lower()
+            batch_size = LUMI_BATCH_SIZE if is_lumi else BATCH_SIZE
+            for i in range(0, len(selectors), batch_size):
+                batch = selectors[i:i + batch_size]
                 got = api.get_devices_prop(batch)
                 values.extend(got if isinstance(got, list) else [got])
 
@@ -175,20 +234,48 @@ def _read_devices(api) -> list:
                 for v in values if isinstance(v, dict)
             }
 
+            mode = _read_props_mode()
+            rotate_mode = mode == "rotate" and is_lumi
+
+            # 本轮读到的属性 -> prop dict
+            just_read = {}
             for p in readable:
                 method = p.get("method") or {}
                 v = vmap.get((did, method.get("siid"), method.get("piid")), {})
                 code = v.get("code", -1)
                 raw = v.get("value")
                 display, kind = _format_value(raw, p) if code == 0 else ("读取失败", "none")
-                item["props"].append({
+                prop = {
                     "name": p.get("description") or p.get("name", ""),
                     "key": p.get("name", ""),
                     "value": display,
                     "raw": raw if code == 0 else None,
                     "kind": kind,
                     "code": code,
-                })
+                }
+                just_read[p.get("name", "")] = prop
+
+            if rotate_mode:
+                # rotate：把本轮读到的属性累积进本地缓存，展示时按全部可读属性的顺序输出
+                slot = _prop_cache.setdefault(did, {})
+                slot.update(just_read)
+                all_readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+                for p in all_readable:
+                    key = p.get("name", "")
+                    if key in slot:
+                        item["props"].append(slot[key])
+                    else:
+                        # 尚未轮换到：用规格默认名占位，值显示"—"
+                        item["props"].append({
+                            "name": p.get("description") or key,
+                            "key": key,
+                            "value": "—",
+                            "raw": None,
+                            "kind": "none",
+                            "code": -1,
+                        })
+            else:
+                item["props"] = list(just_read.values())
             # 云端缓存值即使设备离线也能读成功，必须用米家设备自带的 isOnline 判断
             online_raw = dev.get("isOnline")
             if online_raw is None:
