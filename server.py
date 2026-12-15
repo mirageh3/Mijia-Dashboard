@@ -156,6 +156,18 @@ def _pick_readable(info: dict, mode: str, model: str = "", did: str = "") -> lis
     return picked
 
 
+def _is_split_child(dev: dict) -> bool:
+    """判断是否为米家"拆分设备"产生的子设备（多键开关的每个按键/通道）。
+
+    米家 API 请求带 get_split_device=True，会把多键开关的每个按键拆成独立设备返回。
+    子设备的特征：extra.split 里有 parentId（指向物理实体 did）。
+    物理实体本身则是 extra.split.subDids + splitFlag=1，不含 parentId。
+    仅隐藏子设备，保留物理实体，避免列表里重复出现。
+    """
+    split = (dev.get("extra") or {}).get("split") or {}
+    return bool(split.get("parentId"))
+
+
 def _read_devices(api) -> list:
     """读取设备状态（只读，绝不调用 set/run_action）"""
     try:
@@ -181,6 +193,13 @@ def _read_devices(api) -> list:
         devices.extend(d for d in shared if d.get("did") not in known)
     except Exception:
         pass
+
+    # 过滤拆分设备的子按键（如多键开关的每个键），只保留物理实体本身
+    before = len(devices)
+    devices = [d for d in devices if not _is_split_child(d)]
+    hidden = before - len(devices)
+    if hidden:
+        print(f"[看板] 已隐藏 {hidden} 个拆分设备的子按键，仅显示物理实体", flush=True)
 
     result = []
     for dev in devices:
