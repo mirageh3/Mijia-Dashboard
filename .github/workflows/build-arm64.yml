@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - docker
+      - docker-control
 
 jobs:
   build-arm64:
