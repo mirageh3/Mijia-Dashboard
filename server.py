@@ -195,11 +195,7 @@ def _read_devices(api) -> list:
         pass
 
     # 过滤拆分设备的子按键（如多键开关的每个键），只保留物理实体本身
-    before = len(devices)
     devices = [d for d in devices if not _is_split_child(d)]
-    hidden = before - len(devices)
-    if hidden:
-        print(f"[看板] 已隐藏 {hidden} 个拆分设备的子按键，仅显示物理实体", flush=True)
 
     result = []
     for dev in devices:
@@ -319,8 +315,10 @@ def _do_refresh():
         devices = _read_devices(_api)
         with _lock:
             _cache.update(devices=devices, updated_at=time.time(), refreshing=False)
-            if not devices:
-                print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[看板][刷新成功] {ts}", flush=True)
+        if not devices:
+            print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
     except Exception as exc:
         with _lock:
             _cache["error"] = f"{type(exc).__name__}: {exc}"
