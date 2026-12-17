@@ -204,11 +204,7 @@ def _read_devices(api) -> list:
         pass
 
     # 过滤拆分设备的子按键（如多键开关的每个键），只保留物理实体本身
-    before = len(devices)
     devices = [d for d in devices if not _is_split_child(d)]
-    hidden = before - len(devices)
-    if hidden:
-        print(f"[看板] 已隐藏 {hidden} 个拆分设备的子按键，仅显示物理实体", flush=True)
 
     result = []
     for dev in devices:
@@ -367,8 +363,10 @@ def _do_refresh():
         devices = _read_devices(_api)
         with _lock:
             _cache.update(devices=devices, updated_at=time.time(), refreshing=False)
-            if not devices:
-                print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[看板][刷新成功] {ts}", flush=True)
+        if not devices:
+            print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
     except Exception as exc:
         with _lock:
             _cache["error"] = f"{type(exc).__name__}: {exc}"
@@ -618,8 +616,20 @@ def api_control(body: dict):
         r = ret[0] if isinstance(ret, list) and ret else (ret if isinstance(ret, dict) else {})
         code = r.get("code", -1)
         ok = code in (0, 1)
-        print(f"[控制][{'成功' if ok else '失败'}] {ts} did={did} {cname} "
-              f"type={allowed.get('type')} siid={siid} piid={piid} -> {cleaned!r} code={code}", flush=True)
+        dev_name = dev.get("name") or dev.get("model") or "未知设备"
+        key_name = cname or "未命名按键"
+        if allowed.get("type") == "bool":
+            action = "开启" if cleaned else "关闭"
+        else:
+            # 枚举值带上名称，与界面显示一致（value_list 里匹配 value 的 description / desc_zh_cn）
+            value_name = None
+            for item in (allowed.get("value_list") or []):
+                if item.get("value") == cleaned:
+                    value_name = item.get("desc_zh_cn") or item.get("description")
+                    break
+            action = f"设为 {cleaned!r}（{value_name}）" if value_name else f"设为 {cleaned!r}"
+        print(f"[控制][{'成功' if ok else '失败'}] {ts} "
+              f"设备「{dev_name}」(did={did}) 按键「{key_name}」(siid={siid}/piid={piid}) {action}", flush=True)
         if not ok:
             return JSONResponse({"ok": False, "error": f"设备返回错误码 {code}",
                                  "code": code, "raw": r}, status_code=502)
