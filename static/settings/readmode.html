@@ -1,0 +1,38 @@
+<h2>读取模式 <span class="tip" id="tipReadMode"></span></h2>
+<p class="desc">控制绿米设备每次读取多少个字段。三种模式可按需要选用。</p>
+<div class="panel">
+  <div class="panel-title">绿米（Aqara）设备字段读取模式</div>
+  <div class="size-row">
+    <span>
+      <b>lean · 精简模式</b><br>
+      <small style="color:#9ca3af">每个绿米设备只读 3 个属性（通断开关优先），单批 3 个。</small>
+    </span>
+  </div>
+  <div class="size-row">
+    <span>
+      <b>rotate · 轮换模式</b><br>
+      <small style="color:#9ca3af">每次云端仍只读 3 个属性（bool 通断优先轮换），读到的值存入本地缓存；界面通过缓存展示<b>全部</b>字段，未轮换到的字段先显示"—"。单次请求包很小，字段又不缺失。</small>
+    </span>
+  </div>
+  <div class="size-row">
+    <span>
+      <b>full · 全部模式</b><br>
+      <small style="color:#9ca3af">读取绿米设备的全部可读属性，单批 20 个（原版行为）。</small>
+    </span>
+  </div>
+  <div class="size-row">
+    <span>当前模式</span>
+    <select id="readModeSel">
+      <option value="lean">lean · 精简（固定3个）</option>
+      <option value="rotate">rotate · 轮换（每次3个，缓存展示全部）</option>
+      <option value="full">full · 全部</option>
+    </select>
+  </div>
+</div>
+<p class="desc" style="color:#b45309;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px">
+  ⚠️ <b>绿米用户建议使用 lean 模式以防止掉线。</b><br>
+  Aqara 网关（如 E1）与 Zigbee 子设备在一次读取过多属性时，可能触发网关数据包限制导致子设备掉线。
+  lean 模式把每个绿米设备的读取量降到最低，可显著降低这一风险。非绿米设备不受此设置影响，始终读取全部字段。
+</p>
+<p class="desc">保存后下一次状态刷新即按新模式读取，无需重启服务。切换模式会重置轮换位置。可用三种模式各运行几天做 A/B 对比。</p>
+<div class="actions"><button class="primary" onclick="saveReadMode()">保存设置</button></div>

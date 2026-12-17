@@ -57,8 +57,14 @@ _api = mijiaAPI(auth_data_path=str(DATA_DIR))
 _login = {"status": "idle", "qr": None, "message": ""}
 _cache = {"devices": [], "updated_at": None, "error": None, "refreshing": False}
 
-BATCH_SIZE = 20
+# ===== 绿米设备精简读取配置 =====
+BATCH_SIZE = 20           # 非绿米设备：单次 get_devices_prop 属性数（原版行为）
+LUMI_BATCH_SIZE = 3       # 绿米设备：单次请求属性数（缩小包长）
+MAX_PROPS_PER_DEVICE = 3  # 绿米设备每设备最多读取的属性数（bool 通断优先 / rotate 每批数）
 REFRESH_SECONDS = 15
+_rotate_cursor = {}       # rotate 模式：每台设备当前轮换到的属性下标 {did: int}
+_rotate_cursor_mode = None  # 记录上次模式，模式切换时重置游标
+_prop_cache = {}            # rotate 模式：{did: {prop_key: 最近一次读取结果}}，用于累积展示全部字段
 CONFIG_PATH = DATA_DIR / "config.json"
 DEFAULT_CONFIG = {
     "visible_dids": None,
@@ -73,6 +79,7 @@ DEFAULT_CONFIG = {
     "control_names": {},       # 按键自定义名称：{"did|siid|piid": "名称"}（旧灯卡片）
     "control_fields": {},      # 自定义控制字段：{"did": [{"siid":, "piid":, "label": ""}]}
     "control_order": [],       # 设备控制分组内卡片的自定义顺序（did 列表）
+    "read_props_mode": "lean",  # lean=精简(每设备3个,bool优先) / rotate=每轮换3个覆盖全部 / full=读全部
 }
 
 
@@ -108,8 +115,70 @@ def _format_value(value, prop: dict):
     return str(value), "text"
 
 
+def _read_props_mode() -> str:
+    """属性读取模式：lean(精简) / full(全部)。读盘获取，改配置后重启服务生效。"""
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+        return cfg.get("read_props_mode", "lean")
+    except Exception:
+        return "lean"
+
+
+def _pick_readable(info: dict, mode: str, model: str = "", did: str = "") -> list:
+    """挑选要读取的属性。
+
+    精简/轮换只针对绿米（model 含 lumi）设备——掉线问题出在 Aqara 网关及其 Zigbee 子设备；
+    其他品牌设备始终读全部可读属性，字段数量不受影响。
+
+    lean  + lumi：bool 通断优先，固定只读前 MAX_PROPS_PER_DEVICE 个（砍掉私有配置类）。
+    rotate+ lumi：bool 通断排在轮换队列前面，每次只取 MAX_PROPS_PER_DEVICE 个，
+                  游标逐轮推进并回绕，多次刷新后覆盖全部属性；单次包始终很小。
+    full  / 非 lumi：读全部可读属性（原版行为）。
+    """
+    readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+    is_lumi = "lumi" in str(model or "").lower()
+    if not is_lumi or mode not in ("lean", "rotate"):
+        return readable
+
+    # bool 通断属性优先，其余属性随后，构成稳定队列
+    bools = [p for p in readable if p.get("type") == "bool"]
+    others = [p for p in readable if p.get("type") != "bool"]
+    queue = bools + others
+
+    if mode == "lean":
+        picked = queue[:MAX_PROPS_PER_DEVICE]
+        order = {id(p): i for i, p in enumerate(readable)}
+        picked.sort(key=lambda p: order.get(id(p), 0))
+        return picked
+
+    # rotate：每轮取连续的 MAX_PROPS_PER_DEVICE 个，游标按取模回绕
+    global _rotate_cursor_mode
+    if not queue:
+        return []
+    if _rotate_cursor_mode != mode:      # 模式切换 -> 重置游标与属性缓存
+        _rotate_cursor.clear()
+        _prop_cache.clear()
+        _rotate_cursor_mode = mode
+    start = int(_rotate_cursor.get(did, 0)) % len(queue)
+    picked = [queue[(start + j) % len(queue)] for j in range(min(MAX_PROPS_PER_DEVICE, len(queue)))]
+    _rotate_cursor[did] = (start + len(picked)) % len(queue)
+    return picked
+
+
+def _is_split_child(dev: dict) -> bool:
+    """判断是否为米家"拆分设备"产生的子设备（多键开关的每个按键/通道）。
+
+    米家 API 请求带 get_split_device=True，会把多键开关的每个按键拆成独立设备返回。
+    子设备的特征：extra.split 里有 parentId（指向物理实体 did）。
+    物理实体本身则是 extra.split.subDids + splitFlag=1，不含 parentId。
+    仅隐藏子设备，保留物理实体，避免列表里重复出现。
+    """
+    split = (dev.get("extra") or {}).get("split") or {}
+    return bool(split.get("parentId"))
+
+
 def _read_devices(api) -> list:
-    """读取全部设备的可读属性（只读，绝不调用 set/run_action）"""
+    """读取设备状态（只读，绝不调用 set/run_action）"""
     try:
         homes = api.get_homes_list()
         home_names = {}
@@ -133,6 +202,9 @@ def _read_devices(api) -> list:
         devices.extend(d for d in shared if d.get("did") not in known)
     except Exception:
         pass
+
+    # 过滤拆分设备的子按键（如多键开关的每个键），只保留物理实体本身
+    devices = [d for d in devices if not _is_split_child(d)]
 
     result = []
     for dev in devices:
@@ -166,7 +238,7 @@ def _read_devices(api) -> list:
 
         try:
             info = get_device_info(spec_type, cache_path=DATA_DIR)
-            readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+            readable = _pick_readable(info, _read_props_mode(), dev.get("model", ""), did)
             selectors = []
             for p in readable:
                 method = p.get("method") or {}
@@ -176,8 +248,10 @@ def _read_devices(api) -> list:
                 selectors.append({"did": did, "siid": siid, "piid": piid})
 
             values = []
-            for i in range(0, len(selectors), BATCH_SIZE):
-                batch = selectors[i:i + BATCH_SIZE]
+            is_lumi = "lumi" in str(dev.get("model", "")).lower()
+            batch_size = LUMI_BATCH_SIZE if is_lumi else BATCH_SIZE
+            for i in range(0, len(selectors), batch_size):
+                batch = selectors[i:i + batch_size]
                 got = api.get_devices_prop(batch)
                 values.extend(got if isinstance(got, list) else [got])
 
@@ -186,20 +260,26 @@ def _read_devices(api) -> list:
                 for v in values if isinstance(v, dict)
             }
 
+            mode = _read_props_mode()
+            rotate_mode = mode == "rotate" and is_lumi
+
+            # 本轮读到的属性 -> prop dict
+            just_read = {}
             for p in readable:
                 method = p.get("method") or {}
                 v = vmap.get((did, method.get("siid"), method.get("piid")), {})
                 code = v.get("code", -1)
                 raw = v.get("value")
                 display, kind = _format_value(raw, p) if code == 0 else ("读取失败", "none")
-                item["props"].append({
+                prop = {
                     "name": p.get("description") or p.get("name", ""),
                     "key": p.get("name", ""),
                     "value": display,
                     "raw": raw if code == 0 else None,
                     "kind": kind,
                     "code": code,
-                })
+                }
+                just_read[p.get("name", "")] = prop
 
             # 收集全部可写属性（方案B）：type 为 bool/int/uint/float/string 且 rw 含 w
             # 供"自定义控制字段"使用；其中 bool 仍单独进 controls 以兼容现有灯卡片
@@ -238,6 +318,27 @@ def _read_devices(api) -> list:
                         "code": code,
                     })
 
+            if rotate_mode:
+                # rotate：把本轮读到的属性累积进本地缓存，展示时按全部可读属性的顺序输出
+                slot = _prop_cache.setdefault(did, {})
+                slot.update(just_read)
+                all_readable = [p for p in info.get("properties", []) if "r" in (p.get("rw") or "")]
+                for p in all_readable:
+                    key = p.get("name", "")
+                    if key in slot:
+                        item["props"].append(slot[key])
+                    else:
+                        # 尚未轮换到：用规格默认名占位，值显示"—"
+                        item["props"].append({
+                            "name": p.get("description") or key,
+                            "key": key,
+                            "value": "—",
+                            "raw": None,
+                            "kind": "none",
+                            "code": -1,
+                        })
+            else:
+                item["props"] = list(just_read.values())
             # 云端缓存值即使设备离线也能读成功，必须用米家设备自带的 isOnline 判断
             online_raw = dev.get("isOnline")
             if online_raw is None:
@@ -262,8 +363,10 @@ def _do_refresh():
         devices = _read_devices(_api)
         with _lock:
             _cache.update(devices=devices, updated_at=time.time(), refreshing=False)
-            if not devices:
-                print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[看板][刷新成功] {ts}", flush=True)
+        if not devices:
+            print("[看板] 警告：设备列表为空，请检查米家账号下是否有设备", flush=True)
     except Exception as exc:
         with _lock:
             _cache["error"] = f"{type(exc).__name__}: {exc}"
@@ -513,8 +616,20 @@ def api_control(body: dict):
         r = ret[0] if isinstance(ret, list) and ret else (ret if isinstance(ret, dict) else {})
         code = r.get("code", -1)
         ok = code in (0, 1)
-        print(f"[控制][{'成功' if ok else '失败'}] {ts} did={did} {cname} "
-              f"type={allowed.get('type')} siid={siid} piid={piid} -> {cleaned!r} code={code}", flush=True)
+        dev_name = dev.get("name") or dev.get("model") or "未知设备"
+        key_name = cname or "未命名按键"
+        if allowed.get("type") == "bool":
+            action = "开启" if cleaned else "关闭"
+        else:
+            # 枚举值带上名称，与界面显示一致（value_list 里匹配 value 的 description / desc_zh_cn）
+            value_name = None
+            for item in (allowed.get("value_list") or []):
+                if item.get("value") == cleaned:
+                    value_name = item.get("desc_zh_cn") or item.get("description")
+                    break
+            action = f"设为 {cleaned!r}（{value_name}）" if value_name else f"设为 {cleaned!r}"
+        print(f"[控制][{'成功' if ok else '失败'}] {ts} "
+              f"设备「{dev_name}」(did={did}) 按键「{key_name}」(siid={siid}/piid={piid}) {action}", flush=True)
         if not ok:
             return JSONResponse({"ok": False, "error": f"设备返回错误码 {code}",
                                  "code": code, "raw": r}, status_code=502)
